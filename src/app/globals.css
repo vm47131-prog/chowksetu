@@ -1,0 +1,322 @@
+/* ============================================================
+   ChowkSetu Winter — Tailwind v4 + WhatsApp/Admin Design System
+   ============================================================ */
+
+@import "tailwindcss";
+
+/* Dark mode variant for next-themes class-based theming */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ---------- WhatsApp-Inspired Chat Tokens (Light) ---------- */
+:root {
+  color-scheme: light;
+
+  /* WhatsApp Chat Colors */
+  --wa-canvas: #efeae2;
+  --wa-surface: #ffffff;
+  --wa-panel: #f0f2f5;
+  --wa-outgoing: #d9fdd3;
+  --wa-incoming: #ffffff;
+  --wa-accent: #008069;
+  --wa-accent-hover: #017561;
+  --wa-border: #e2e8f0;
+  --wa-ink: #111b21;
+  --wa-muted: #667781;
+
+  /* SaaS Admin Colors */
+  --admin-surface: #f5f7fb;
+  --admin-card: #ffffff;
+  --admin-card-muted: #f1f5f9;
+  --admin-border: #e2e8f0;
+  --admin-border-strong: #cbd5e1;
+  --admin-hover: #eef2f7;
+  --admin-ink: #0f172a;
+  --admin-text: #1e293b;
+  --admin-muted: #64748b;
+  --admin-header-bg: rgba(255, 255, 255, 0.78);
+
+  /* Shared Semantic Tokens */
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-soft: #eff6ff;
+  --accent: #d97706;
+  --accent-hover: #b45309;
+  --accent-soft: #fef3c7;
+
+  /* Status Colors */
+  --confirmed-bg: #ecfdf5;
+  --confirmed-fg: #047857;
+  --stale-bg: #fffbeb;
+  --stale-fg: #b45309;
+  --conflict-bg: #fef2f2;
+  --conflict-fg: #b91c1c;
+
+  /* Effects */
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --focus-ring: 0 0 0 3px rgba(37, 99, 235, 0.2);
+  --radius: 12px;
+
+  /* Legacy --cs-* Aliases (Temporary Backward Compatibility) */
+  --cs-surface: var(--admin-surface);
+  --cs-card: var(--admin-card);
+  --cs-card-muted: var(--admin-card-muted);
+  --cs-border: var(--admin-border);
+  --cs-border-strong: var(--admin-border-strong);
+  --cs-hover: var(--admin-hover);
+  --cs-ink: var(--admin-ink);
+  --cs-text: var(--admin-text);
+  --cs-muted: var(--admin-muted);
+  --cs-header-bg: var(--admin-header-bg);
+  --cs-shadow: var(--shadow);
+  --cs-shadow-md: var(--shadow-md);
+  --cs-primary: var(--primary);
+  --cs-primary-hover: var(--primary-hover);
+  --cs-primary-soft: var(--primary-soft);
+  --cs-accent: var(--accent);
+  --cs-accent-hover: var(--accent-hover);
+  --cs-accent-soft: var(--accent-soft);
+  --cs-confirmed-bg: var(--confirmed-bg);
+  --cs-confirmed-fg: var(--confirmed-fg);
+  --cs-stale-bg: var(--stale-bg);
+  --cs-stale-fg: var(--stale-fg);
+  --cs-conflict-bg: var(--conflict-bg);
+  --cs-conflict-fg: var(--conflict-fg);
+  --cs-focus-ring: var(--focus-ring);
+  --cs-radius: var(--radius);
+}
+
+/* ---------- Dark Theme ---------- */
+.dark {
+  color-scheme: dark;
+
+  /* WhatsApp Chat Colors (Dark) */
+  --wa-canvas: #0b141a;
+  --wa-surface: #111b21;
+  --wa-panel: #202c33;
+  --wa-outgoing: #005c4b;
+  --wa-incoming: #202c33;
+  --wa-accent: #00a884;
+  --wa-accent-hover: #06cf9c;
+  --wa-border: #2a3942;
+  --wa-ink: #e9edef;
+  --wa-muted: #8696a0;
+
+  /* SaaS Admin Colors (Dark) */
+  --admin-surface: #0a0f1c;
+  --admin-card: #111827;
+  --admin-card-muted: #182235;
+  --admin-border: #233044;
+  --admin-border-strong: #334155;
+  --admin-hover: #1e293b;
+  --admin-ink: #f8fafc;
+  --admin-text: #e2e8f0;
+  --admin-muted: #94a3b8;
+  --admin-header-bg: rgba(15, 23, 42, 0.78);
+
+  /* Shared Semantic Tokens (Dark) */
+  --primary: #3b82f6;
+  --primary-hover: #60a5fa;
+  --primary-soft: rgba(59, 130, 246, 0.16);
+  --accent: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-soft: rgba(245, 158, 11, 0.16);
+
+  /* Status Colors (Dark) */
+  --confirmed-bg: rgba(16, 185, 129, 0.16);
+  --confirmed-fg: #6ee7b7;
+  --stale-bg: rgba(245, 158, 11, 0.16);
+  --stale-fg: #fcd34d;
+  --conflict-bg: rgba(239, 68, 68, 0.16);
+  --conflict-fg: #fca5a5;
+
+  /* Effects (Dark) */
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.48);
+  --focus-ring: 0 0 0 3px rgba(96, 165, 250, 0.3);
+}
+
+/* Legacy .dark matching for backward compatibility */
+html.dark,
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+html.dark {
+  --cs-surface: var(--admin-surface);
+  --cs-card: var(--admin-card);
+  --cs-card-muted: var(--admin-card-muted);
+  --cs-border: var(--admin-border);
+  --cs-border-strong: var(--admin-border-strong);
+  --cs-hover: var(--admin-hover);
+  --cs-ink: var(--admin-ink);
+  --cs-text: var(--admin-text);
+  --cs-muted: var(--admin-muted);
+  --cs-header-bg: var(--admin-header-bg);
+  --cs-shadow: var(--shadow);
+  --cs-shadow-md: var(--shadow-md);
+  --cs-primary: var(--primary);
+  --cs-primary-hover: var(--primary-hover);
+  --cs-primary-soft: var(--primary-soft);
+  --cs-accent: var(--accent);
+  --cs-accent-hover: var(--accent-hover);
+  --cs-accent-soft: var(--accent-soft);
+  --cs-confirmed-bg: var(--confirmed-bg);
+  --cs-confirmed-fg: var(--confirmed-fg);
+  --cs-stale-bg: var(--stale-bg);
+  --cs-stale-fg: var(--stale-fg);
+  --cs-conflict-bg: var(--conflict-bg);
+  --cs-conflict-fg: var(--conflict-fg);
+  --cs-focus-ring: var(--focus-ring);
+}
+
+/* ---------- Tailwind Theme Inline Mappings ---------- */
+@theme inline {
+  /* Typography */
+  --font-family-sans: var(--font-inter), var(--font-noto-sans-devanagari), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --font-size-base: 16px;
+  --line-height-base: 1.5;
+
+  /* WhatsApp Chat Colors */
+  --color-wa-canvas: var(--wa-canvas);
+  --color-wa-surface: var(--wa-surface);
+  --color-wa-panel: var(--wa-panel);
+  --color-wa-outgoing: var(--wa-outgoing);
+  --color-wa-incoming: var(--wa-incoming);
+  --color-wa-accent: var(--wa-accent);
+  --color-wa-accent-hover: var(--wa-accent-hover);
+  --color-wa-border: var(--wa-border);
+  --color-wa-ink: var(--wa-ink);
+  --color-wa-muted: var(--wa-muted);
+
+  /* Admin Colors */
+  --color-admin-surface: var(--admin-surface);
+  --color-admin-card: var(--admin-card);
+  --color-admin-card-muted: var(--admin-card-muted);
+  --color-admin-border: var(--admin-border);
+  --color-admin-border-strong: var(--admin-border-strong);
+  --color-admin-hover: var(--admin-hover);
+  --color-admin-ink: var(--admin-ink);
+  --color-admin-text: var(--admin-text);
+  --color-admin-muted: var(--admin-muted);
+
+  /* Semantic Colors */
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+
+  /* Status Colors */
+  --color-confirmed-bg: var(--confirmed-bg);
+  --color-confirmed-fg: var(--confirmed-fg);
+  --color-stale-bg: var(--stale-bg);
+  --color-stale-fg: var(--stale-fg);
+  --color-conflict-bg: var(--conflict-bg);
+  --color-conflict-fg: var(--conflict-fg);
+
+  /* Spacing & Radius */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+
+  /* Effects */
+  --box-shadow-sm: var(--shadow);
+  --box-shadow-md: var(--shadow-md);
+}
+
+/* ---------- Base Layer Resets ---------- */
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    min-height: 100vh;
+  }
+
+  body {
+    margin: 0;
+    padding: 0;
+    background: var(--admin-surface);
+    color: var(--admin-text);
+    line-height: var(--line-height-base);
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Ambient depth washes */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background-image:
+      radial-gradient(1400px 700px at 0% 0%, rgba(37, 99, 235, 0.06), transparent 55%),
+      radial-gradient(1400px 700px at 100% 0%, rgba(217, 119, 6, 0.06), transparent 55%);
+  }
+
+  .dark body::before {
+    background-image:
+      radial-gradient(1400px 700px at 0% 0%, rgba(37, 99, 235, 0.04), transparent 55%),
+      radial-gradient(1400px 700px at 100% 0%, rgba(245, 158, 11, 0.04), transparent 55%);
+  }
+
+  /* Page container */
+  .page-container {
+    max-width: 1220px;
+    margin: 0 auto;
+    padding: 1.5rem 1rem 5rem;
+    min-height: 100vh;
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Links */
+  a {
+    color: var(--primary);
+    text-decoration: none;
+  }
+
+  /* Buttons */
+  button {
+    font-family: inherit;
+    cursor: pointer;
+  }
+
+  /* Headings */
+  h1, h2, h3 {
+    color: var(--admin-ink);
+    letter-spacing: -0.02em;
+  }
+
+  /* Tabular numbers */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Scrollbars */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--admin-border);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--admin-border-strong);
+  }
+}

@@ -1,0 +1,1523 @@
+"use client";
+
+import { useState, useEffect, useCallback, useRef } from "react";
+import {
+  Mic,
+  Send,
+  Volume2,
+  VolumeX,
+  CheckCheck,
+  Zap,
+  Droplet,
+  Hammer,
+  Paintbrush,
+  HardHat,
+  ChevronLeft,
+  User,
+  MessageCircle,
+  Calendar,
+} from "lucide-react";
+import { MessageCards, BrowseWorkerCard, DirectBookingCard } from "./MessageCards";
+import { WorkerChatFlow } from "./WorkerChatFlow";
+import { useVoiceInput, useVoiceOutput } from "./useVoice";
+import {
+  formatShortDate,
+  formatTime12h,
+  humanizeCategory,
+  buildAvatarInitials,
+  getAvatarColorClass,
+  getHubDisplayName,
+  type SupportedLang,
+  LANG_LABELS,
+  LOCALES,
+} from "./locales";
+import type {
+  HubsResponse,
+  WorkersResponse,
+  EnrichedWorker,
+  MarketHub,
+  ChatResponse,
+  ToolTraceItem,
+  AgentUiCard,
+} from "@/components/ui-types";
+
+type Mode = "customer" | "worker";
+type CustomerThread = "ai" | "browse" | string; // string = booking_id for mini-threads
+
+type ChatMessage = {
+  role: "user" | "assistant";
+  text: string;
+  cards?: AgentUiCard[];
+  trace?: ToolTraceItem[];
+  timestamp?: string;
+};
+
+type BookingMiniThread = {
+  booking_id: string;
+  worker_name: string;
+  hub_name: string;
+  date: string;
+  slot_time: string;
+  fee: number;
+};
+
+type AuthSession = {
+  authenticated: boolean;
+  mobile: string | null;
+};
+
+const API_ERROR_MSG = (d: unknown) =>
+  (d as { message?: string; error?: string })?.message ??
+  (d as { message?: string; error?: string })?.error ??
+  "Request failed";
+
+function maskMobileNumber(mobile: string): string {
+  if (mobile.length < 7) return "*".repeat(mobile.length);
+  return `${mobile.slice(0, 2)}${"*".repeat(mobile.length - 6)}${mobile.slice(-4)}`;
+}
+
+type WhatsAppShellProps = {
+  initialMode: Mode;
+};
+
+export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
+  const [mode, setMode] = useState<Mode>(initialMode);
+  const [lang, setLang] = useState<SupportedLang>("hinglish");
+  const [hubs, setHubs] = useState<MarketHub[]>([]);
+  const [workers, setWorkers] = useState<EnrichedWorker[]>([]);
+  const [backendMode, setBackendMode] = useState<string>("unknown");
+  const [raceDemoTarget, setRaceDemoTarget] = useState<{
+    hub_id: string;
+    worker_id: string;
+    date: string;
+    slot_time: string;
+  } | null>(null);
+
+  // Customer state
+  const [customerThread, setCustomerThread] = useState<CustomerThread>("ai");
+  const [aiMessages, setAiMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [bookingMiniThreads, setBookingMiniThreads] = useState<BookingMiniThread[]>([]);
+
+  // Browse state
+  const [selectedHubId, setSelectedHubId] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [directBookingSlot, setDirectBookingSlot] = useState<{
+    hub_id: string;
+    worker_id: string;
+    date: string;
+    slot_time: string;
+    worker_name: string;
+    hub_name: string;
+    fee: number;
+    hold: number;
+  } | null>(null);
+
+  // Booking result state
+  const [bookingResult, setBookingResult] = useState<any>(null);
+
+  // Mobile sidebar
+  const [showMobileSidebar, setShowMobileSidebar] = useState(false);
+  const [authSession, setAuthSession] = useState<AuthSession>({
+    authenticated: false,
+    mobile: null,
+  });
+  const [showOtpModal, setShowOtpModal] = useState(false);
+  const [otpStep, setOtpStep] = useState<"mobile" | "otp">("mobile");
+  const [loginMobile, setLoginMobile] = useState("");
+  const [loginOtp, setLoginOtp] = useState("");
+  const [devOtp, setDevOtp] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [logoutLoading, setLogoutLoading] = useState(false);
+  const [logoutError, setLogoutError] = useState(false);
+
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const closeOtpModal = useCallback(() => {
+    setShowOtpModal(false);
+    setOtpStep("mobile");
+    setLoginOtp("");
+    setDevOtp(null);
+    setAuthError(null);
+  }, []);
+
+  const t = LOCALES[lang];
+  const { ttsSupported, speakingId, speak, stopSpeaking } = useVoiceOutput();
+
+  const handleVoiceTranscript = useCallback((text: string) => {
+    setChatInput((prev) => (prev ? `${prev} ${text}` : text));
+  }, []);
+
+  const { supported: micSupported, listening, start: startMic, stop: stopMic } = useVoiceInput(
+    lang,
+    handleVoiceTranscript
+  );
+
+  const fetchHubsWorkers = useCallback(async () => {
+    try {
+      const [hubRes, workerRes] = await Promise.all([
+        fetch("/api/hubs", { cache: "no-store" }),
+        fetch("/api/workers", { cache: "no-store" }),
+      ]);
+      const hubData = (await hubRes.json()) as HubsResponse;
+      setHubs(hubData.hubs);
+      setBackendMode(hubData.backend_mode);
+      setRaceDemoTarget(hubData.race_demo_target ?? null);
+
+      const workerData = (await workerRes.json()) as WorkersResponse;
+      setWorkers(Array.isArray(workerData?.workers) ? workerData.workers : []);
+    } catch (err) {
+      console.error("Failed to fetch hubs/workers", err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchHubsWorkers();
+  }, [fetchHubsWorkers]);
+
+  useEffect(() => {
+    let active = true;
+    const fetchSession = async () => {
+      try {
+        const response = await fetch("/api/auth/me", { cache: "no-store" });
+        if (!response.ok) throw new Error(`Session request failed (${response.status})`);
+        const data = (await response.json()) as Partial<AuthSession>;
+        if (!active) return;
+
+        const mobile = typeof data.mobile === "string" ? data.mobile : null;
+        const authenticated = data.authenticated === true && mobile !== null;
+        setAuthSession({
+          authenticated,
+          mobile: authenticated ? mobile : null,
+        });
+      } catch (error) {
+        if (active) console.error("Failed to fetch auth session", error);
+      }
+    };
+
+    void fetchSession();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showOtpModal) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeOtpModal();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showOtpModal, closeOtpModal]);
+
+  useEffect(() => {
+    const handleReset = () => {
+      fetchHubsWorkers();
+      setAiMessages([]);
+      setBookingMiniThreads([]);
+      setBookingResult(null);
+      setDirectBookingSlot(null);
+      setChatError(null);
+    };
+    window.addEventListener("chowksetu:reset", handleReset);
+    return () => window.removeEventListener("chowksetu:reset", handleReset);
+  }, [fetchHubsWorkers]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [aiMessages, customerThread]);
+
+  // Initialize AI welcome message
+  useEffect(() => {
+    if (aiMessages.length === 0 && customerThread === "ai") {
+      setAiMessages([
+        {
+          role: "assistant",
+          text: t.greeting_customer,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    }
+  }, [customerThread, aiMessages.length, t.greeting_customer]);
+
+  const sendChatMessage = async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || chatLoading) return;
+
+    const userMsg: ChatMessage = {
+      role: "user",
+      text: trimmed,
+      timestamp: new Date().toISOString(),
+    };
+    setAiMessages((prev) => [...prev, userMsg]);
+    setChatInput("");
+    setChatError(null);
+    setChatLoading(true);
+
+    const history = aiMessages.map((m) => ({ role: m.role, text: m.text })).slice(-6);
+    history.push({ role: "user", text: trimmed });
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 50000);
+
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: trimmed, history, ui_language: lang }),
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        if (res.status === 503) {
+          setChatError(
+            "AI service unavailable (503). Set GEMINI_API_KEY in .env.local or try direct booking."
+          );
+        } else {
+          const data = await res.json();
+          setChatError(API_ERROR_MSG(data));
+        }
+        setChatLoading(false);
+        return;
+      }
+
+      const data = (await res.json()) as ChatResponse;
+
+      // Hide any booking_preview cards when a booking_confirmed is present
+      // in the same turn (redundant editable preview after confirmation).
+      const cards = data.ui_cards.filter(
+        (card) =>
+          !(card.type === "booking_preview" &&
+            data.ui_cards.some((c) => c.type === "booking_confirmed"))
+      );
+
+      setAiMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          text: data.reply,
+          cards,
+          trace: data.tool_trace,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setChatError("The assistant took too long to respond. Please try again or use direct booking.");
+      } else {
+        setChatError("Network error while contacting assistant.");
+      }
+    } finally {
+      clearTimeout(timeoutId);
+      setChatLoading(false);
+    }
+  };
+
+  const handleChatSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await sendChatMessage(chatInput);
+  };
+
+  const handleQuickReply = async (message: string) => {
+    await sendChatMessage(message);
+  };
+
+  const handleBookingFromCard = async (
+    hub_id: string,
+    worker_id: string,
+    date: string,
+    slot_time: string,
+    customer_name: string,
+    mobile: string,
+    idempotency_key: string
+  ) => {
+    try {
+      const res = await fetch("/api/bookings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          hub_id,
+          worker_id,
+          date,
+          slot_time,
+          customer_name,
+          mobile,
+          idempotency_key,
+        }),
+      });
+
+      const data = await res.json();
+
+      if (res.status === 201 || res.status === 200) {
+        // Success or idempotent replay
+        const worker = workers.find((w) => w.worker_id === worker_id);
+        const hub = hubs.find((h) => h.hub_id === hub_id);
+        if (worker && hub && data.booking) {
+          const miniThread: BookingMiniThread = {
+            booking_id: data.booking.booking_id,
+            worker_name: worker.name,
+            hub_name: hub.display_name,
+            date,
+            slot_time,
+            fee: data.booking.appointment_fee_inr,
+          };
+          setBookingMiniThreads((prev) => {
+            const exists = prev.find((bt) => bt.booking_id === miniThread.booking_id);
+            return exists ? prev : [...prev, miniThread];
+          });
+        }
+        setBookingResult(data);
+        // Add success card to AI chat (using minimal required fields for type safety)
+        const confirmCard: AgentUiCard = {
+          type: "booking_confirmed",
+          booking: data.booking,
+          breakdown: {
+            appointment_fee_inr: data.booking.appointment_fee_inr,
+            slot_hold_amount_inr: data.booking.slot_hold_amount_inr,
+            balance_on_visit_inr: data.booking.balance_on_visit_inr,
+            payment_mode: data.booking.slot_hold_amount_inr === 0 ? "pay_full_on_visit" : "partial_hold",
+          },
+          is_replay: res.status === 200,
+        };
+        setAiMessages((prev) => [
+          ...prev,
+          {
+            role: "assistant",
+            text: res.status === 200 ? t.replay_badge : "Booking confirmed!",
+            cards: [confirmCard],
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      } else if (res.status === 409 && data.backup_workers) {
+        // Slot conflict (note: slot_conflict card doesn't have date/slot_time fields in the type, they're parsed from slot_key)
+        const conflictCard: AgentUiCard = {
+          type: "slot_conflict",
+          slot_key: data.slot_key || `${worker_id}#${date}#${slot_time}`,
+          reason: data.reason || t.conflict_reason,
+          existing_created_at: data.existing_created_at || null,
+          backup_workers: data.backup_workers,
+        };
+        setAiMessages((prev) => [
+          ...prev,
+          {
+            role: "assistant",
+            text: data.reason || t.conflict_reason,
+            cards: [conflictCard],
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      } else {
+        setChatError(API_ERROR_MSG(data));
+      }
+    } catch {
+      setChatError("Network error during booking.");
+    }
+  };
+
+  const handleBackupBooking = (worker_id: string, hub_id: string, date: string, slot_time: string) => {
+    // Trigger prefill for backup worker
+    setChatInput(`Book ${worker_id} at ${date} ${slot_time}`);
+  };
+
+  const confirmedSlotKeys = new Set(
+    aiMessages.flatMap((message) =>
+      (message.cards ?? []).flatMap((card) =>
+        card.type === "booking_confirmed" ? [card.booking.slot_key] : []
+      )
+    )
+  );
+
+  const handleCancelBooking = (booking_id: string, mobile: string, reason?: string) => {
+    setChatInput(`Cancel booking ${booking_id} with mobile ${mobile}${reason ? ` reason: ${reason}` : ""}`);
+  };
+
+  const handleRescheduleBooking = (booking_id: string, mobile: string, date: string, slot_time: string) => {
+    setChatInput(`Reschedule booking ${booking_id} mobile ${mobile} to ${date} ${slot_time}`);
+  };
+
+  const handlePrefillFromBrowse = (
+    worker_id: string,
+    hub_id: string,
+    date: string,
+    slot_time: string
+  ) => {
+    const worker = workers.find((w) => w.worker_id === worker_id);
+    const hub = hubs.find((h) => h.hub_id === hub_id);
+    if (!worker || !hub) return;
+
+    setDirectBookingSlot({
+      hub_id,
+      worker_id,
+      date,
+      slot_time,
+      worker_name: worker.name,
+      hub_name: hub.display_name,
+      fee: worker.breakdown.appointment_fee_inr,
+      hold: worker.breakdown.slot_hold_amount_inr,
+    });
+  };
+
+  const handleDirectBookingConfirm = async (
+    hub_id: string,
+    worker_id: string,
+    date: string,
+    slot_time: string,
+    customer_name: string,
+    mobile: string,
+    idempotency_key: string
+  ) => {
+    await handleBookingFromCard(
+      hub_id,
+      worker_id,
+      date,
+      slot_time,
+      customer_name,
+      mobile,
+      idempotency_key
+    );
+    setDirectBookingSlot(null);
+  };
+
+  const handleWorkerRegister = async (data: any) => {
+    try {
+      const res = await fetch("/api/workers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      const result = await res.json();
+      if (!res.ok) {
+        if (res.status === 409 && result.status === "similar_hub_found") {
+          return {
+            success: false,
+            suggestions: result.suggestions,
+            normalized_hub_id: result.normalized_hub_id,
+          };
+        }
+        return { success: false, error: API_ERROR_MSG(result) };
+      }
+      await fetchHubsWorkers();
+      return { success: true };
+    } catch {
+      return { success: false, error: "Network error during registration." };
+    }
+  };
+
+  const handleWorkerUnavailable = async (worker_id: string, hub_id: string, reason: string) => {
+    try {
+      const now = new Date();
+      const istMs = now.getTime() + 5 * 60 * 60 * 1000 + 30 * 60 * 1000;
+      const ist = new Date(istMs);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const today = `${ist.getUTCFullYear()}-${pad(ist.getUTCMonth() + 1)}-${pad(ist.getUTCDate())}`;
+      const res = await fetch("/api/workers/unavailable", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hub_id, worker_id, reason, date: today }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      await fetchHubsWorkers();
+      return data;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleDemoSlotClick = () => {
+    if (!raceDemoTarget) return;
+    setMode("customer");
+    setCustomerThread("ai");
+    const worker = workers.find(
+      (w) => w.worker_id === raceDemoTarget.worker_id && w.hub_id === raceDemoTarget.hub_id
+    );
+    const hub = hubs.find((h) => h.hub_id === raceDemoTarget.hub_id);
+    if (!worker || !hub) return;
+
+    // Prefill with demo slot
+    setDirectBookingSlot({
+      hub_id: hub.hub_id,
+      worker_id: worker.worker_id,
+      date: raceDemoTarget.date,
+      slot_time: raceDemoTarget.slot_time,
+      worker_name: worker.name,
+      hub_name: hub.display_name,
+      fee: worker.breakdown.appointment_fee_inr,
+      hold: worker.breakdown.slot_hold_amount_inr,
+    });
+    setCustomerThread("browse");
+    setShowMobileSidebar(false);
+  };
+
+  const filteredWorkers = (workers ?? []).filter((w) => {
+    if (selectedHubId && w.hub_id !== selectedHubId) return false;
+    if (selectedCategory && w.category !== selectedCategory) return false;
+    return true;
+  });
+
+  const categories = ["electrician", "plumber", "carpenter", "painter", "labour_helper"];
+  const CATEGORY_ICONS: Record<string, any> = {
+    electrician: Zap,
+    plumber: Droplet,
+    carpenter: Hammer,
+    painter: Paintbrush,
+    labour_helper: HardHat,
+  };
+
+  const hasRaceDemo = raceDemoTarget && workers.some(
+    (w) => w.worker_id === raceDemoTarget.worker_id && w.hub_id === raceDemoTarget.hub_id
+  );
+
+  const openOtpModal = () => {
+    setLoginMobile("");
+    setLoginOtp("");
+    setDevOtp(null);
+    setAuthError(null);
+    setOtpStep("mobile");
+    setShowOtpModal(true);
+  };
+
+  const handleRequestOtp = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setAuthError(null);
+    if (!/^[6-9]\d{9}$/.test(loginMobile)) {
+      setAuthError("Enter a valid 10-digit Indian mobile number starting with 6-9.");
+      return;
+    }
+
+    setAuthLoading(true);
+    try {
+      const response = await fetch("/api/auth/request-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mobile: loginMobile }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setAuthError(
+          response.status === 429
+            ? "Too many requests. Please wait before requesting another OTP."
+            : API_ERROR_MSG(data),
+        );
+        return;
+      }
+
+      setDevOtp(typeof data.dev_otp === "string" ? data.dev_otp : null);
+      setOtpStep("otp");
+    } catch {
+      setAuthError("Could not request an OTP. Check your connection and try again.");
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setAuthError(null);
+    if (!/^\d{6}$/.test(loginOtp)) {
+      setAuthError("Enter the 6-digit OTP.");
+      return;
+    }
+
+    setAuthLoading(true);
+    try {
+      const response = await fetch("/api/auth/verify-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mobile: loginMobile, otp: loginOtp }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setAuthError(
+          response.status === 429
+            ? "Too many attempts. Please wait before trying again."
+            : response.status === 401
+            ? "That OTP is incorrect or expired. Check it or request another OTP."
+            : API_ERROR_MSG(data),
+        );
+        return;
+      }
+
+      setAuthSession({
+        authenticated: true,
+        mobile: typeof data.mobile === "string" ? data.mobile : loginMobile,
+      });
+      setLogoutError(false);
+      closeOtpModal();
+    } catch {
+      setAuthError("Could not verify the OTP. Check your connection and try again.");
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    setLogoutLoading(true);
+    setLogoutError(false);
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) throw new Error(`Logout failed (${response.status})`);
+      setAuthSession({ authenticated: false, mobile: null });
+    } catch (error) {
+      console.error("Failed to log out", error);
+      setLogoutError(true);
+    } finally {
+      setLogoutLoading(false);
+    }
+  };
+
+  const threadTitle =
+    mode === "worker"
+      ? t.worker_sahayak
+      : customerThread === "ai"
+      ? t.chowksetu_ai
+      : customerThread === "browse"
+      ? t.mistri_dekho
+      : bookingMiniThreads.find((bt) => bt.booking_id === customerThread)?.worker_name ?? "Booking";
+
+  const statusLabel =
+    backendMode === "memory" ? t.status_memory : backendMode === "dynamodb" ? t.status_live : t.status_unconfigured;
+
+  return (
+    <div className="flex h-[calc(100dvh-3.5rem)] bg-wa-canvas dark:bg-wa-canvas overflow-hidden">
+      {/* Left Sidebar - Desktop */}
+      <aside className="hidden lg:flex flex-col w-80 bg-wa-panel dark:bg-wa-panel border-r border-wa-border dark:border-wa-border">
+        {/* Mode & Lang */}
+        <div className="p-4 border-b border-wa-border dark:border-wa-border space-y-3">
+          {/* Mode Switch */}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setMode("customer")}
+              className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                mode === "customer"
+                  ? "bg-wa-accent text-white"
+                  : "bg-wa-surface dark:bg-wa-surface text-wa-ink dark:text-wa-ink hover:bg-wa-surface/80"
+              }`}
+            >
+              Customer
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode("worker")}
+              className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                mode === "worker"
+                  ? "bg-wa-accent text-white"
+                  : "bg-wa-surface dark:bg-wa-surface text-wa-ink dark:text-wa-ink hover:bg-wa-surface/80"
+              }`}
+            >
+              Worker
+            </button>
+          </div>
+
+          {/* Language Pills */}
+          <div className="flex gap-2 flex-wrap">
+            {(Object.keys(LANG_LABELS) as SupportedLang[]).map((l) => (
+              <button
+                key={l}
+                type="button"
+                onClick={() => setLang(l)}
+                className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
+                  lang === l
+                    ? "bg-primary text-white"
+                    : "bg-wa-surface dark:bg-wa-surface text-wa-muted dark:text-wa-muted hover:bg-admin-hover dark:hover:bg-admin-hover"
+                }`}
+              >
+                {LANG_LABELS[l]}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Thread List */}
+        <div className="flex-1 overflow-y-auto">
+          {mode === "customer" && (
+            <>
+              <button
+                type="button"
+                onClick={() => setCustomerThread("ai")}
+                className={`w-full p-3 text-left hover:bg-wa-surface dark:hover:bg-wa-surface transition-colors border-b border-wa-border dark:border-wa-border ${
+                  customerThread === "ai" ? "bg-wa-surface dark:bg-wa-surface" : ""
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-wa-accent flex items-center justify-center">
+                    <MessageCircle size={20} className="text-white" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-semibold text-sm text-wa-ink dark:text-wa-ink">
+                      {t.chowksetu_ai}
+                    </div>
+                    <div className="text-xs text-wa-muted dark:text-wa-muted truncate">
+                      {t.greeting_customer.slice(0, 40)}...
+                    </div>
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCustomerThread("browse")}
+                className={`w-full p-3 text-left hover:bg-wa-surface dark:hover:bg-wa-surface transition-colors border-b border-wa-border dark:border-wa-border ${
+                  customerThread === "browse" ? "bg-wa-surface dark:bg-wa-surface" : ""
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-accent flex items-center justify-center">
+                    <User size={20} className="text-white" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-semibold text-sm text-wa-ink dark:text-wa-ink">
+                      {t.mistri_dekho}
+                    </div>
+                    <div className="text-xs text-wa-muted dark:text-wa-muted">Direct booking</div>
+                  </div>
+                </div>
+              </button>
+
+              {bookingMiniThreads.map((bt) => (
+                <button
+                  key={bt.booking_id}
+                  type="button"
+                  onClick={() => setCustomerThread(bt.booking_id)}
+                  className={`w-full p-3 text-left hover:bg-wa-surface dark:hover:bg-wa-surface transition-colors border-b border-wa-border dark:border-wa-border ${
+                    customerThread === bt.booking_id ? "bg-wa-surface dark:bg-wa-surface" : ""
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <div
+                      className={`w-10 h-10 rounded-full flex items-center justify-center text-xs font-bold ${getAvatarColorClass(
+                        bt.worker_name
+                      )}`}
+                    >
+                      {buildAvatarInitials(bt.worker_name)}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="font-semibold text-sm text-wa-ink dark:text-wa-ink truncate">
+                        {bt.worker_name}
+                      </div>
+                      <div className="text-xs text-wa-muted dark:text-wa-muted truncate">
+                        {formatShortDate(bt.date)} {formatTime12h(bt.slot_time)}
+                      </div>
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </>
+          )}
+
+          {mode === "worker" && (
+            <button
+              type="button"
+              className="w-full p-3 text-left bg-wa-surface dark:bg-wa-surface border-b border-wa-border dark:border-wa-border"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-primary flex items-center justify-center">
+                  <User size={20} className="text-white" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="font-semibold text-sm text-wa-ink dark:text-wa-ink">
+                    {t.worker_sahayak}
+                  </div>
+                  <div className="text-xs text-wa-muted dark:text-wa-muted">{t.greeting_worker}</div>
+                </div>
+              </div>
+            </button>
+          )}
+        </div>
+
+        {/* Bottom Utility */}
+        <div className="p-3 border-t border-wa-border dark:border-wa-border space-y-2">
+          <a
+            href="/admin"
+            className="block text-center py-2 rounded-lg bg-admin-card dark:bg-admin-card text-admin-text dark:text-admin-text text-sm font-semibold hover:bg-admin-hover dark:hover:bg-admin-hover transition-colors border border-admin-border dark:border-admin-border"
+          >
+            {t.admin_link}
+          </a>
+          {hasRaceDemo && (
+            <button
+              type="button"
+              onClick={handleDemoSlotClick}
+              className="w-full py-2 rounded-lg bg-stale-bg text-stale-fg text-sm font-semibold hover:bg-stale-fg hover:text-white transition-colors"
+            >
+              {t.demo_slot_label}
+            </button>
+          )}
+        </div>
+      </aside>
+
+      {/* Main Chat Area */}
+      <main className="flex-1 flex flex-col">
+        {/* Compact top strip (mobile / narrow): sidebar toggle, Demo Slot, and auth */}
+        <header className="min-h-10 bg-wa-panel dark:bg-wa-panel border-b border-wa-border dark:border-wa-border flex items-center justify-between gap-2 px-2 py-1">
+          <button
+            type="button"
+            onClick={() => setShowMobileSidebar(true)}
+            className="lg:hidden shrink-0 p-1.5 rounded-lg hover:bg-wa-surface dark:hover:bg-wa-surface"
+          >
+            <ChevronLeft size={18} className="text-wa-ink dark:text-wa-ink" />
+          </button>
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
+            {hasRaceDemo && (
+              <button
+                type="button"
+                onClick={handleDemoSlotClick}
+                className="lg:hidden max-w-28 truncate px-2 py-1 rounded-full bg-stale-bg text-stale-fg text-xs font-semibold hover:bg-stale-fg hover:text-white transition-colors whitespace-nowrap"
+              >
+                {t.demo_slot_label}
+              </button>
+            )}
+            {authSession.authenticated && authSession.mobile ? (
+              <>
+                <span
+                  className="max-w-[5.5rem] truncate rounded-full bg-wa-surface dark:bg-wa-surface px-2 py-1 text-xs font-medium text-wa-ink dark:text-wa-ink"
+                  title={maskMobileNumber(authSession.mobile)}
+                  aria-label={`Signed in as ${maskMobileNumber(authSession.mobile)}`}
+                >
+                  {maskMobileNumber(authSession.mobile)}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  disabled={logoutLoading}
+                  className="shrink-0 rounded-full px-2 py-1 text-xs font-semibold text-wa-ink dark:text-wa-ink hover:bg-wa-surface dark:hover:bg-wa-surface disabled:opacity-60"
+                >
+                  {logoutError ? "Retry logout" : logoutLoading ? "..." : "Logout"}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={openOtpModal}
+                className="shrink-0 rounded-full bg-wa-accent px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
+              >
+                Login
+              </button>
+            )}
+            {logoutError && (
+              <span className="sr-only" role="alert">
+                Logout failed. Please try again.
+              </span>
+            )}
+          </div>
+        </header>
+
+        {/* Messages / Content */}
+        <div
+          className="flex-1 overflow-y-auto relative"
+          style={{
+            backgroundImage: `radial-gradient(circle, rgba(0,0,0,0.03) 1px, transparent 1px)`,
+            backgroundSize: "20px 20px",
+          }}
+        >
+          <div className="max-w-4xl mx-auto p-4 space-y-3">
+            {mode === "customer" && customerThread === "ai" && (
+              <>
+                {/* Welcome State */}
+                {aiMessages.length <= 1 && (
+                  <div className="flex flex-col items-center gap-4 py-8">
+                    <div className="text-center mb-4">
+                      <h3 className="text-lg font-bold text-wa-ink dark:text-wa-ink mb-2">
+                        {t.greeting_customer}
+                      </h3>
+                    </div>
+                    {/* 5 Big Icon Chips */}
+                    <div className="flex gap-3 flex-wrap justify-center">
+                      {Object.entries(CATEGORY_ICONS).slice(0, 5).map(([cat, Icon]) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setChatInput(humanizeCategory(cat, lang))}
+                          className="flex flex-col items-center gap-2 px-4 py-3 rounded-xl bg-wa-surface dark:bg-wa-incoming border border-wa-border dark:border-wa-border hover:bg-wa-accent hover:text-white hover:border-wa-accent transition-all shadow-sm"
+                        >
+                          <Icon size={28} />
+                          <span className="text-xs font-semibold">
+                            {humanizeCategory(cat, lang)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                    {/* Quick Prompt Chips */}
+                    <div className="flex gap-2 flex-wrap justify-center max-w-md">
+                      {["Bijli mistri chahiye", "Pani ka kaam", "Shaadi ke liye worker"].map(
+                        (prompt) => (
+                          <button
+                            key={prompt}
+                            type="button"
+                            onClick={() => setChatInput(prompt)}
+                            className="px-3 py-2 rounded-lg bg-wa-incoming dark:bg-wa-incoming border border-wa-border dark:border-wa-border text-xs font-medium text-wa-ink dark:text-wa-ink hover:bg-wa-panel dark:hover:bg-wa-panel transition-colors"
+                          >
+                            {prompt}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Chat Messages */}
+                {aiMessages.map((msg, idx) => {
+                  const isUser = msg.role === "user";
+                  const msgId = `msg_${idx}`;
+                  const visibleCards = (msg.cards ?? []).filter(
+                    (card) =>
+                      card.type !== "booking_preview" ||
+                      !confirmedSlotKeys.has(
+                        `${card.worker.worker_id}#${card.date}#${card.slot_time}`
+                      )
+                  );
+                  return (
+                    <div
+                      key={idx}
+                      className={`flex ${isUser ? "justify-end" : "justify-start"}`}
+                    >
+                      <div
+                        className={`max-w-[85%] md:max-w-[70%] rounded-xl p-3 shadow-sm ${
+                          isUser
+                            ? "bg-wa-outgoing dark:bg-wa-outgoing text-wa-ink dark:text-wa-ink"
+                            : "bg-wa-incoming dark:bg-wa-incoming border border-wa-border dark:border-wa-border text-wa-ink dark:text-wa-ink"
+                        }`}
+                      >
+                        <div className="text-sm whitespace-pre-wrap break-words">{msg.text}</div>
+                        {!isUser && visibleCards.length > 0 && (
+                          <div className="mt-3">
+                            <MessageCards
+                              cards={visibleCards}
+                              lang={lang}
+                              hubs={hubs}
+                              onPrefill={(hub_id, worker_id, date, slot_time) => {
+                                const worker = workers.find((w) => w.worker_id === worker_id);
+                                const hub = hubs.find((h) => h.hub_id === hub_id);
+                                if (!worker || !hub) return;
+                                setDirectBookingSlot({
+                                  hub_id,
+                                  worker_id,
+                                  date,
+                                  slot_time,
+                                  worker_name: worker.name,
+                                  hub_name: hub.display_name,
+                                  fee: worker.breakdown.appointment_fee_inr,
+                                  hold: worker.breakdown.slot_hold_amount_inr,
+                                });
+                              }}
+                              onBookingSubmit={handleBookingFromCard}
+                              onBackupBooking={handleBackupBooking}
+                              onCancelBooking={handleCancelBooking}
+                              onRescheduleBooking={handleRescheduleBooking}
+                              onQuickReply={handleQuickReply}
+                              cardIdPrefix={msgId}
+                            />
+                          </div>
+                        )}
+                        {!isUser && (
+                          <div className="flex items-center gap-2 mt-2 text-xs text-wa-muted dark:text-wa-muted">
+                            {msg.timestamp && (
+                              <span>{new Date(msg.timestamp).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</span>
+                            )}
+                            {ttsSupported && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  speakingId === msgId ? stopSpeaking() : speak(msgId, msg.text)
+                                }
+                                className="p-1 hover:bg-wa-panel dark:hover:bg-wa-panel rounded"
+                                title={t.speaker_label}
+                              >
+                                {speakingId === msgId ? (
+                                  <VolumeX size={14} />
+                                ) : (
+                                  <Volume2 size={14} />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {!isUser && msg.trace && msg.trace.length > 0 && (
+                          <details className="mt-2">
+                            <summary className="text-xs text-wa-muted dark:text-wa-muted cursor-pointer hover:text-wa-ink dark:hover:text-wa-ink">
+                              {t.agent_steps} ({msg.trace.length})
+                            </summary>
+                            <div className="mt-1 space-y-1 text-xs text-wa-muted dark:text-wa-muted">
+                              {msg.trace.map((tr, ti) => (
+                                <div key={ti} className="border-t border-wa-border dark:border-wa-border pt-1">
+                                  <div className="font-semibold text-accent uppercase">
+                                    {tr.tool}
+                                  </div>
+                                  {tr.summary && (
+                                    <div className="text-xs whitespace-pre-wrap">
+                                      {tr.summary.slice(0, 200)}
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </details>
+                        )}
+                        {isUser && (
+                          <div className="flex justify-end items-center gap-1 mt-1 text-xs text-wa-muted dark:text-wa-muted">
+                            {msg.timestamp && (
+                              <span>{new Date(msg.timestamp).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</span>
+                            )}
+                            <CheckCheck size={14} />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Typing Indicator */}
+                {chatLoading && (
+                  <div className="flex justify-start">
+                    <div className="bg-wa-incoming dark:bg-wa-incoming border border-wa-border dark:border-wa-border rounded-xl p-3 shadow-sm">
+                      <div className="flex gap-1">
+                        <span className="w-2 h-2 rounded-full bg-wa-muted animate-bounce"></span>
+                        <span className="w-2 h-2 rounded-full bg-wa-muted animate-bounce [animation-delay:0.2s]"></span>
+                        <span className="w-2 h-2 rounded-full bg-wa-muted animate-bounce [animation-delay:0.4s]"></span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 503 Error Card */}
+                {chatError && (
+                  <div className="flex justify-start">
+                    <div className="max-w-[85%] md:max-w-[70%] bg-conflict-bg border border-conflict-fg/20 rounded-xl p-3 shadow-sm">
+                      <div className="text-sm text-conflict-fg mb-2">{chatError}</div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomerThread("browse");
+                          setChatError(null);
+                        }}
+                        className="w-full py-2 rounded-lg bg-accent text-white font-semibold text-sm hover:bg-accent-hover transition-colors"
+                      >
+                        {t.direct_book_fallback}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div ref={messagesEndRef} />
+              </>
+            )}
+
+            {mode === "customer" && customerThread === "browse" && (
+              <div className="space-y-4">
+                {/* Hub & Category Filters */}
+                <div className="bg-wa-surface dark:bg-wa-surface rounded-xl border border-wa-border dark:border-wa-border p-4 shadow-sm">
+                  <div className="space-y-3">
+                    <select
+                      value={selectedHubId ?? ""}
+                      onChange={(e) => setSelectedHubId(e.target.value || null)}
+                      className="w-full px-3 py-2 rounded-lg border border-wa-border dark:border-wa-border bg-wa-panel dark:bg-wa-panel text-wa-ink dark:text-wa-ink text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                    >
+                      <option value="">{t.all_hubs}</option>
+                      {hubs.map((h) => (
+                        <option key={h.hub_id} value={h.hub_id}>
+                          {h.display_name}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCategory(null)}
+                        className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
+                          !selectedCategory
+                            ? "bg-primary text-white"
+                            : "bg-wa-panel dark:bg-wa-panel text-wa-muted dark:text-wa-muted hover:bg-admin-hover dark:hover:bg-admin-hover"
+                        }`}
+                      >
+                        {t.category_all}
+                      </button>
+                      {categories.map((cat) => {
+                        const Icon = CATEGORY_ICONS[cat];
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setSelectedCategory(cat)}
+                            className={`flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
+                              selectedCategory === cat
+                                ? "bg-accent text-white"
+                                : "bg-wa-panel dark:bg-wa-panel text-wa-muted dark:text-wa-muted hover:bg-admin-hover dark:hover:bg-admin-hover"
+                            }`}
+                          >
+                            <Icon size={12} />
+                            {humanizeCategory(cat, lang)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Direct Booking Card */}
+                {directBookingSlot && (
+                  <DirectBookingCard
+                    {...directBookingSlot}
+                    lang={lang}
+                    onConfirm={handleDirectBookingConfirm}
+                    onCancel={() => setDirectBookingSlot(null)}
+                  />
+                )}
+
+                {/* Worker Cards */}
+                {filteredWorkers.map((w) => (
+                  <BrowseWorkerCard
+                    key={w.worker_id}
+                    worker={w}
+                    lang={lang}
+                    hubs={hubs}
+                    onSlotClick={handlePrefillFromBrowse}
+                  />
+                ))}
+              </div>
+            )}
+
+            {mode === "customer" &&
+              typeof customerThread === "string" &&
+              customerThread !== "ai" &&
+              customerThread !== "browse" && (
+                <div className="text-center py-8 text-wa-muted dark:text-wa-muted">
+                  <Calendar size={48} className="mx-auto mb-2" />
+                  <p className="text-sm">{t.confirmed_bookings}</p>
+                </div>
+              )}
+
+            {mode === "worker" && (
+              <WorkerChatFlow
+                lang={lang}
+                workers={workers}
+                onWorkerRegister={handleWorkerRegister}
+                onWorkerUnavailable={handleWorkerUnavailable}
+              />
+            )}
+          </div>
+        </div>
+
+        {/* Input Bar (Customer AI only) */}
+        {mode === "customer" && customerThread === "ai" && (
+          <div className="bg-wa-panel dark:bg-wa-panel border-t border-wa-border dark:border-wa-border p-3">
+            <form onSubmit={handleChatSubmit} className="flex items-center gap-2 max-w-4xl mx-auto">
+              <button
+                type="button"
+                onClick={listening ? stopMic : startMic}
+                disabled={!micSupported}
+                className={`p-3 rounded-full transition-colors ${
+                  listening
+                    ? "bg-conflict-fg text-white animate-pulse"
+                    : micSupported
+                    ? "bg-wa-surface dark:bg-wa-surface text-wa-ink dark:text-wa-ink hover:bg-wa-accent hover:text-white"
+                    : "bg-wa-surface dark:bg-wa-surface text-wa-muted dark:text-wa-muted cursor-not-allowed"
+                }`}
+                title={micSupported ? t.mic_label : t.mic_unsupported}
+              >
+                <Mic size={20} />
+              </button>
+              <input
+                type="text"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder={t.placeholder}
+                className="flex-1 px-4 py-3 rounded-full bg-wa-surface dark:bg-wa-surface text-wa-ink dark:text-wa-ink border border-wa-border dark:border-wa-border focus:outline-none focus:ring-2 focus:ring-primary"
+              />
+              <button
+                type="submit"
+                disabled={!chatInput.trim() || chatLoading}
+                className="p-3 rounded-full bg-wa-accent text-white hover:bg-wa-accent-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                <Send size={20} />
+              </button>
+            </form>
+          </div>
+        )}
+      </main>
+
+      {/* Mobile Sidebar Overlay */}
+      {showMobileSidebar && (
+        <div
+          className="lg:hidden fixed inset-0 bg-black/50 z-50"
+          onClick={() => setShowMobileSidebar(false)}
+        >
+          <aside
+            className="w-80 h-full bg-wa-panel dark:bg-wa-panel border-r border-wa-border dark:border-wa-border flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Same sidebar content as desktop */}
+            <div className="p-4 border-b border-wa-border dark:border-wa-border space-y-3">
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("customer");
+                    setShowMobileSidebar(false);
+                  }}
+                  className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                    mode === "customer"
+                      ? "bg-wa-accent text-white"
+                      : "bg-wa-surface dark:bg-wa-surface text-wa-ink dark:text-wa-ink hover:bg-wa-surface/80"
+                  }`}
+                >
+                  Customer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("worker");
+                    setShowMobileSidebar(false);
+                  }}
+                  className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                    mode === "worker"
+                      ? "bg-wa-accent text-white"
+                      : "bg-wa-surface dark:bg-wa-surface text-wa-ink dark:text-wa-ink hover:bg-wa-surface/80"
+                  }`}
+                >
+                  Worker
+                </button>
+              </div>
+              <div className="flex gap-2 flex-wrap">
+                {(Object.keys(LANG_LABELS) as SupportedLang[]).map((l) => (
+                  <button
+                    key={l}
+                    type="button"
+                    onClick={() => setLang(l)}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
+                      lang === l
+                        ? "bg-primary text-white"
+                        : "bg-wa-surface dark:bg-wa-surface text-wa-muted dark:text-wa-muted hover:bg-admin-hover dark:hover:bg-admin-hover"
+                    }`}
+                  >
+                    {LANG_LABELS[l]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto">
+              {mode === "customer" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomerThread("ai");
+                      setShowMobileSidebar(false);
+                    }}
+                    className={`w-full p-3 text-left hover:bg-wa-surface dark:hover:bg-wa-surface transition-colors border-b border-wa-border dark:border-wa-border ${
+                      customerThread === "ai" ? "bg-wa-surface dark:bg-wa-surface" : ""
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-full bg-wa-accent flex items-center justify-center">
+                        <MessageCircle size={20} className="text-white" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="font-semibold text-sm text-wa-ink dark:text-wa-ink">
+                          {t.chowksetu_ai}
+                        </div>
+                        <div className="text-xs text-wa-muted dark:text-wa-muted truncate">
+                          {t.greeting_customer.slice(0, 40)}...
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomerThread("browse");
+                      setShowMobileSidebar(false);
+                    }}
+                    className={`w-full p-3 text-left hover:bg-wa-surface dark:hover:bg-wa-surface transition-colors border-b border-wa-border dark:border-wa-border ${
+                      customerThread === "browse" ? "bg-wa-surface dark:bg-wa-surface" : ""
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-full bg-accent flex items-center justify-center">
+                        <User size={20} className="text-white" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="font-semibold text-sm text-wa-ink dark:text-wa-ink">
+                          {t.mistri_dekho}
+                        </div>
+                        <div className="text-xs text-wa-muted dark:text-wa-muted">Direct booking</div>
+                      </div>
+                    </div>
+                  </button>
+                </>
+              )}
+              {mode === "worker" && (
+                <button
+                  type="button"
+                  className="w-full p-3 text-left bg-wa-surface dark:bg-wa-surface border-b border-wa-border dark:border-wa-border"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-full bg-primary flex items-center justify-center">
+                      <User size={20} className="text-white" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="font-semibold text-sm text-wa-ink dark:text-wa-ink">
+                        {t.worker_sahayak}
+                      </div>
+                      <div className="text-xs text-wa-muted dark:text-wa-muted">
+                        {t.greeting_worker}
+                      </div>
+                    </div>
+                  </div>
+                </button>
+              )}
+            </div>
+            <div className="p-3 border-t border-wa-border dark:border-wa-border space-y-2">
+              <a
+                href="/admin"
+                className="block text-center py-2 rounded-lg bg-admin-card dark:bg-admin-card text-admin-text dark:text-admin-text text-sm font-semibold hover:bg-admin-hover dark:hover:bg-admin-hover transition-colors border border-admin-border dark:border-admin-border"
+              >
+                {t.admin_link}
+              </a>
+              {hasRaceDemo && (
+                <button
+                  type="button"
+                  onClick={handleDemoSlotClick}
+                  className="w-full py-2 rounded-lg bg-stale-bg text-stale-fg text-sm font-semibold hover:bg-stale-fg hover:text-white transition-colors"
+                >
+                  {t.demo_slot_label}
+                </button>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {showOtpModal && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeOtpModal();
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="otp-login-title"
+            className="w-full max-w-sm rounded-2xl border border-wa-border bg-wa-panel p-5 shadow-xl dark:bg-wa-panel"
+          >
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h2
+                id="otp-login-title"
+                className="text-lg font-semibold text-wa-ink dark:text-wa-ink"
+              >
+                Login with mobile
+              </h2>
+              <button
+                type="button"
+                onClick={closeOtpModal}
+                className="rounded-lg px-2 py-1 text-sm text-wa-muted hover:bg-wa-surface dark:hover:bg-wa-surface"
+                aria-label="Close login dialog"
+              >
+                Close
+              </button>
+            </div>
+
+            {otpStep === "mobile" ? (
+              <form onSubmit={handleRequestOtp} className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="login-mobile"
+                    className="mb-1 block text-sm font-medium text-wa-ink dark:text-wa-ink"
+                  >
+                    Mobile number
+                  </label>
+                  <input
+                    id="login-mobile"
+                    type="tel"
+                    inputMode="numeric"
+                    autoComplete="tel-national"
+                    maxLength={10}
+                    value={loginMobile}
+                    onChange={(event) =>
+                      setLoginMobile(event.currentTarget.value.replace(/\D/g, "").slice(0, 10))
+                    }
+                    placeholder="10-digit mobile number"
+                    className="w-full rounded-lg border border-wa-border bg-wa-surface px-3 py-2 text-sm text-wa-ink outline-none focus:ring-2 focus:ring-wa-accent dark:bg-wa-surface dark:text-wa-ink"
+                    autoFocus
+                  />
+                </div>
+                {authError && (
+                  <p role="alert" className="text-sm text-conflict-fg">
+                    {authError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="w-full rounded-lg bg-wa-accent px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                >
+                  {authLoading ? "Sending..." : "Send OTP"}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleVerifyOtp} className="space-y-4">
+                <p className="text-sm text-wa-muted dark:text-wa-muted">
+                  Enter the 6-digit OTP sent to {maskMobileNumber(loginMobile)}.
+                </p>
+                <div>
+                  <label
+                    htmlFor="login-otp"
+                    className="mb-1 block text-sm font-medium text-wa-ink dark:text-wa-ink"
+                  >
+                    One-time password
+                  </label>
+                  <input
+                    id="login-otp"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={loginOtp}
+                    onChange={(event) =>
+                      setLoginOtp(event.currentTarget.value.replace(/\D/g, "").slice(0, 6))
+                    }
+                    placeholder="6-digit OTP"
+                    className="w-full rounded-lg border border-wa-border bg-wa-surface px-3 py-2 text-sm text-wa-ink outline-none focus:ring-2 focus:ring-wa-accent dark:bg-wa-surface dark:text-wa-ink"
+                    autoFocus
+                  />
+                </div>
+                {devOtp && (
+                  <p className="text-xs text-wa-muted dark:text-wa-muted">
+                    Dev OTP: <code className="font-semibold">{devOtp}</code>
+                  </p>
+                )}
+                {authError && (
+                  <p role="alert" className="text-sm text-conflict-fg">
+                    {authError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="w-full rounded-lg bg-wa-accent px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                >
+                  {authLoading ? "Verifying..." : "Verify & Login"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtpStep("mobile");
+                    setLoginOtp("");
+                    setDevOtp(null);
+                    setAuthError(null);
+                  }}
+                  className="w-full text-center text-sm font-medium text-wa-accent underline underline-offset-2"
+                >
+                  Change number
+                </button>
+              </form>
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
