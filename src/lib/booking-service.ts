@@ -1,8 +1,14 @@
 import { z } from "zod";
 import { normalizeIndianMobile } from "./mobile";
 import {
+  buildGeoPk,
   buildSlotKey,
   computeBookingBreakdown,
+  DEFAULT_DISTRICT_ID,
+  DEFAULT_DISTRICT_NAME,
+  DEFAULT_STATE_CODE,
+  DEFAULT_STATE_NAME,
+  resolveHubGeo,
   SlotLockSchema,
   WorkerProfileSchema,
   type HoldStatus,
@@ -540,6 +546,10 @@ export async function registerWorkerWithHubCheck(
     hub_name: string;
     city_area?: string;
     confirm_new_hub?: boolean;
+    state_code?: string;
+    state_name?: string;
+    district_id?: string;
+    district_name?: string;
     worker: Omit<WorkerProfile, "hub_id"> & { hub_id?: string };
   },
 ): Promise<{
@@ -549,16 +559,37 @@ export async function registerWorkerWithHubCheck(
   normalized_hub_id?: string;
   suggestions?: string[];
 }> {
-  const hub_id = normalizeHubId(params.hub_name);
+  const requestedHubId = normalizeHubId(params.hub_name);
+  const state_code = (params.state_code?.trim() || DEFAULT_STATE_CODE).toUpperCase();
+  const district_id =
+    (params.district_id ? normalizeHubId(params.district_id) : "") ||
+    DEFAULT_DISTRICT_ID;
+  const state_name =
+    params.state_name?.trim() ||
+    (state_code === DEFAULT_STATE_CODE ? DEFAULT_STATE_NAME : state_code);
+  const district_name =
+    params.district_name?.trim() ||
+    (district_id === DEFAULT_DISTRICT_ID ? DEFAULT_DISTRICT_NAME : district_id);
 
-  const existingHub = await repo.getHub(hub_id);
+  const allHubs = await repo.listHubs();
+  const slugHub =
+    allHubs.find((hub) => hub.hub_id === requestedHubId) ??
+    (await repo.getHub(requestedHubId));
+
+  const existingHub =
+    slugHub &&
+    resolveHubGeo(slugHub).district_id.toLowerCase() === district_id.toLowerCase()
+      ? slugHub
+      : null;
 
   if (!existingHub && !params.confirm_new_hub) {
-    const similar = findSimilarHubs(params.hub_name, await repo.listHubs());
+    const similar = findSimilarHubs(params.hub_name, allHubs, {
+      district_id,
+    });
     if (similar.length > 0) {
       return {
         status: "similar_hub_found",
-        normalized_hub_id: hub_id,
+        normalized_hub_id: requestedHubId,
         suggestions: similar.map((h) => h.display_name),
       };
     }
@@ -566,18 +597,34 @@ export async function registerWorkerWithHubCheck(
 
   let hub: MarketHub;
   if (!existingHub) {
+    let hub_id = requestedHubId;
+    if (allHubs.some((candidate) => candidate.hub_id === hub_id)) {
+      const districtScopedBase = `${requestedHubId}-${district_id}`;
+      hub_id = districtScopedBase;
+      let suffix = 2;
+      while (allHubs.some((candidate) => candidate.hub_id === hub_id)) {
+        hub_id = `${districtScopedBase}-${suffix}`;
+        suffix += 1;
+      }
+    }
+
     hub = {
       hub_id,
       display_name: params.hub_name,
       city_area: params.city_area ?? "",
-      aliases: [normalizeHubId(params.hub_name)],
+      aliases: [requestedHubId],
+      state_code,
+      state_name,
+      district_id,
+      district_name,
+      geo_pk: buildGeoPk(state_code, district_id),
       created_at: getNowIST().iso,
     };
     await repo.putHub(hub);
     await repo.appendAuditEvent({
       audit_id: `audit_${crypto.randomUUID().replace(/-/g, "")}`,
       event_type: "hub_created",
-      hub_id,
+      hub_id: hub.hub_id,
       summary: "hub_created",
       details: { display_name: params.hub_name },
       created_at: hub.created_at,
@@ -586,17 +633,21 @@ export async function registerWorkerWithHubCheck(
     hub = existingHub;
   }
 
+  const hubGeo = resolveHubGeo(hub);
   const worker: WorkerProfile = WorkerProfileSchema.parse({
     ...params.worker,
-    hub_id,
+    hub_id: hub.hub_id,
     worker_id: params.worker.worker_id,
     status: (params.worker.status ?? "active") as WorkerStatus,
+    state_code: hubGeo.state_code,
+    district_id: hubGeo.district_id,
+    geo_pk: hubGeo.geo_pk,
   });
   await repo.putWorker(worker);
   await repo.appendAuditEvent({
     audit_id: `audit_${crypto.randomUUID().replace(/-/g, "")}`,
     event_type: "worker_registered",
-    hub_id,
+    hub_id: hub.hub_id,
     worker_id: worker.worker_id,
     summary: "worker_registered",
     details: { name: worker.name, category: worker.category },

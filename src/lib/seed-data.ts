@@ -1,10 +1,29 @@
 import {
   MarketHubSchema,
   WorkerProfileSchema,
+  DEFAULT_DISTRICT_ID,
+  DEFAULT_DISTRICT_NAME,
+  DEFAULT_STATE_CODE,
+  DEFAULT_STATE_NAME,
+  buildGeoPk,
   type MarketHub,
   type WorkerProfile,
 } from "./schemas";
 import { normalizeHubId } from "./hub-normalizer";
+
+const PATNA_HUB_GEO = {
+  state_code: DEFAULT_STATE_CODE,
+  state_name: DEFAULT_STATE_NAME,
+  district_id: DEFAULT_DISTRICT_ID,
+  district_name: DEFAULT_DISTRICT_NAME,
+  geo_pk: buildGeoPk(DEFAULT_STATE_CODE, DEFAULT_DISTRICT_ID),
+};
+
+const PATNA_WORKER_GEO = {
+  state_code: PATNA_HUB_GEO.state_code,
+  district_id: PATNA_HUB_GEO.district_id,
+  geo_pk: PATNA_HUB_GEO.geo_pk,
+};
 
 function pad(n: number): string {
   return String(n).padStart(2, "0");
@@ -17,7 +36,7 @@ function fmtDate(d: Date): string {
 function defaultBaseDateIST(): string {
   const now = new Date();
   const ist = new Date(now.getTime() + 5 * 60 * 60 * 1000 + 30 * 60 * 1000);
-  return fmtDate(ist);
+  return `${ist.getUTCFullYear()}-${pad(ist.getUTCMonth() + 1)}-${pad(ist.getUTCDate())}`;
 }
 
 function addDaysIST(dateStr: string, days: number): string {
@@ -32,6 +51,7 @@ const hubsRaw: MarketHub[] = [
     display_name: "Kankarbagh Main Market",
     city_area: "Kankarbagh, Patna",
     aliases: ["kankarbagh", "kankar bagh", "kankarbagh mkt", "kankarbagh main market"],
+    ...PATNA_HUB_GEO,
     created_at: "2026-12-01T09:00:00+05:30",
   },
   {
@@ -39,6 +59,7 @@ const hubsRaw: MarketHub[] = [
     display_name: "Bailey Road Chowk",
     city_area: "Bailey Road, Patna",
     aliases: ["bailey road", "bailey road chowk", "bailey road market"],
+    ...PATNA_HUB_GEO,
     created_at: "2026-12-01T09:30:00+05:30",
   },
   {
@@ -46,6 +67,7 @@ const hubsRaw: MarketHub[] = [
     display_name: "Danapur Bazaar",
     city_area: "Danapur, Patna",
     aliases: ["danapur", "danapur bazaar", "danapur mkt"],
+    ...PATNA_HUB_GEO,
     created_at: "2026-12-01T10:00:00+05:30",
   },
   {
@@ -53,6 +75,7 @@ const hubsRaw: MarketHub[] = [
     display_name: "Phulwari Sharif Haat",
     city_area: "Phulwari Sharif, Patna",
     aliases: ["phulwari sharif", "phulwari sharif haat", "phulwari haat"],
+    ...PATNA_HUB_GEO,
     created_at: "2026-12-01T10:30:00+05:30",
   },
 ];
@@ -66,6 +89,7 @@ function buildWorkersRaw(baseDate: string) {
     {
       hub_id: "kankarbagh-main-market",
       worker_id: "W-001",
+      ...PATNA_WORKER_GEO,
     name: "Raju Electrician",
     contact: "+91-90000-00001",
     category: "electrician",
@@ -83,6 +107,7 @@ function buildWorkersRaw(baseDate: string) {
   {
     hub_id: "kankarbagh-main-market",
     worker_id: "W-002",
+    ...PATNA_WORKER_GEO,
     name: "Amit Electrician",
     contact: "+91-90000-00002",
     category: "electrician",
@@ -100,6 +125,7 @@ function buildWorkersRaw(baseDate: string) {
   {
     hub_id: "kankarbagh-main-market",
     worker_id: "W-003",
+    ...PATNA_WORKER_GEO,
     name: "Sita Plumber",
     contact: "+91-90000-00003",
     category: "plumber",
@@ -117,6 +143,7 @@ function buildWorkersRaw(baseDate: string) {
   {
     hub_id: "bailey-road-chowk",
     worker_id: "W-004",
+    ...PATNA_WORKER_GEO,
     name: "Raju Electrician",
     contact: "+91-90000-00004",
     category: "electrician",
@@ -134,6 +161,7 @@ function buildWorkersRaw(baseDate: string) {
   {
     hub_id: "bailey-road-chowk",
     worker_id: "W-005",
+    ...PATNA_WORKER_GEO,
     name: "Ravi Carpenter",
     contact: "+91-90000-00005",
     category: "carpenter",
@@ -151,6 +179,7 @@ function buildWorkersRaw(baseDate: string) {
   {
     hub_id: "bailey-road-chowk",
     worker_id: "W-006",
+    ...PATNA_WORKER_GEO,
     name: "Meena Painter",
     contact: "+91-90000-00006",
     category: "painter",
@@ -168,6 +197,7 @@ function buildWorkersRaw(baseDate: string) {
   {
     hub_id: "danapur-bazaar",
     worker_id: "W-007",
+    ...PATNA_WORKER_GEO,
     name: "Arun Plumber",
     contact: "+91-90000-00007",
     category: "plumber",
@@ -185,6 +215,7 @@ function buildWorkersRaw(baseDate: string) {
   {
     hub_id: "danapur-bazaar",
     worker_id: "W-008",
+    ...PATNA_WORKER_GEO,
     name: "Kavita Carpenter",
     contact: "+91-90000-00008",
     category: "carpenter",
@@ -202,6 +233,7 @@ function buildWorkersRaw(baseDate: string) {
   {
     hub_id: "danapur-bazaar",
     worker_id: "W-009",
+    ...PATNA_WORKER_GEO,
     name: "Labourer One",
     contact: "+91-90000-00009",
     category: "labour_helper",
@@ -218,6 +250,7 @@ function buildWorkersRaw(baseDate: string) {
   {
     hub_id: "phulwari-sharif-haat",
     worker_id: "W-010",
+    ...PATNA_WORKER_GEO,
     name: "Anil Electrician",
     contact: "+91-90000-00010",
     category: "electrician",
@@ -235,6 +268,7 @@ function buildWorkersRaw(baseDate: string) {
   {
     hub_id: "phulwari-sharif-haat",
     worker_id: "W-011",
+    ...PATNA_WORKER_GEO,
     name: "Sunita Plumber",
     contact: "+91-90000-00011",
     category: "plumber",
@@ -252,6 +286,7 @@ function buildWorkersRaw(baseDate: string) {
   {
     hub_id: "phulwari-sharif-haat",
     worker_id: "W-012",
+    ...PATNA_WORKER_GEO,
     name: "Deepak Labourer",
     contact: "+91-90000-00012",
     category: "labour_helper",

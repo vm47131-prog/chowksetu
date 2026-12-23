@@ -1,4 +1,4 @@
-import type { MarketHub } from "./schemas";
+import { resolveHubGeo, type MarketHub } from "./schemas";
 
 const NOISE_WORDS = new Set([
   "chowk",
@@ -10,28 +10,89 @@ const NOISE_WORDS = new Set([
   "road",
 ]);
 
-export function normalizeHubId(rawName: string): string {
+const HINDI_TOKEN_ALIASES: Record<string, string> = {
+  "कंकरबाग": "kankarbagh",
+  "कंकरबाग़": "kankarbagh",
+  "कंकर": "kankar",
+  "बाग": "bagh",
+  "बाग़": "bagh",
+  "दानापुर": "danapur",
+  "फुलवारी": "phulwari",
+  "शरीफ": "sharif",
+  "शरीफ़": "sharif",
+  "बेली": "bailey",
+  "बैली": "bailey",
+  "रोड": "road",
+  "चौक": "chowk",
+  "मार्केट": "market",
+  "बाजार": "bazaar",
+  "हाट": "haat",
+  "मेन": "main",
+  "पटना": "patna",
+  "गया": "gaya",
+  "बोरिंग": "boring",
+};
+
+const HUB_TOKEN_RE = /[\p{L}\p{N}\p{M}]+/gu;
+
+/**
+ * Lightweight Devanagari/Hindi -> Latin alias expansion for common Patna hub
+ * names and market words. Unknown Devanagari tokens are preserved so they do
+ * not collapse to an empty string.
+ */
+export function expandHindiHubAliases(rawName: string): string {
   return rawName
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
+    .replace(HUB_TOKEN_RE, (token) => HINDI_TOKEN_ALIASES[token] ?? token);
+}
+
+export function normalizeHubId(rawName: string): string {
+  return expandHindiHubAliases(rawName)
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, "-")
     .replace(/^-+|-+$/g, "");
 }
 
 export function tokenizeHubName(rawName: string): string[] {
-  const tokens = rawName.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const tokens = expandHindiHubAliases(rawName).match(HUB_TOKEN_RE) ?? [];
   return tokens.filter((token) => !NOISE_WORDS.has(token));
 }
+
+export type FindSimilarHubsOptions = {
+  limit?: number;
+  districtId?: string;
+  district_id?: string;
+};
 
 export function findSimilarHubs(
   inputName: string,
   existingHubs: MarketHub[],
-  limit = 3,
+  limitOrOptions: number | string | FindSimilarHubsOptions = 3,
+  districtId?: string,
 ): MarketHub[] {
+  let limit = 3;
+  let optionsDistrictId: string | undefined;
+
+  if (typeof limitOrOptions === "number") {
+    limit = limitOrOptions;
+  } else if (typeof limitOrOptions === "string") {
+    optionsDistrictId = limitOrOptions;
+  } else {
+    limit = limitOrOptions.limit ?? 3;
+    optionsDistrictId = limitOrOptions.district_id ?? limitOrOptions.districtId;
+  }
+
+  const scopedDistrictId = (districtId ?? optionsDistrictId)?.trim().toLowerCase();
+  const candidateHubs = scopedDistrictId
+    ? existingHubs.filter(
+        (hub) => resolveHubGeo(hub).district_id.toLowerCase() === scopedDistrictId,
+      )
+    : existingHubs;
+
   const slug = normalizeHubId(inputName);
   const inputTokens = new Set(tokenizeHubName(inputName));
 
-  const scored = existingHubs.map((hub) => {
+  const scored = candidateHubs.map((hub) => {
     let score = 0;
     if (normalizeHubId(hub.display_name) === slug) {
       score += 100;

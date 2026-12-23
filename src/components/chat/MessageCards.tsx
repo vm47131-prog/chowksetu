@@ -22,7 +22,7 @@ import {
   LOCALES,
 } from "./locales";
 
-function QuickReplyChips({
+export function QuickReplyChips({
   replies,
   onQuickReply,
 }: {
@@ -107,14 +107,21 @@ export function MessageCards({
     return [];
   };
 
-  const quickRepliesFor = (card: AgentUiCard): QuickReply[] =>
-    alternativesForCard(card).slice(0, 3).map((alt) => ({
+  const quickRepliesFor = (card: AgentUiCard): QuickReply[] => {
+    if (
+      card.type === "worker_registration_preview" ||
+      card.type === "worker_availability_preview"
+    ) {
+      return card.quick_replies ?? [];
+    }
+    return alternativesForCard(card).slice(0, 3).map((alt) => ({
       label:
         alt.kind === "same_worker_next_day"
           ? `${t.quick_kal} ${formatTime12h(alt.slot_time)}`
           : `${t.quick_backup} ${alt.worker.name}`,
       message: `Book ${alt.worker.worker_id} at ${alt.date} ${alt.slot_time}`,
     }));
+  };
   const [previewForms, setPreviewForms] = useState<
     Record<string, { name: string; mobile: string; showAdvanced: boolean }>
   >({});
@@ -783,6 +790,255 @@ export function MessageCards({
                 </div>
                 <p className="text-xs text-confirmed-fg mt-2">
                   {t.reschedule_confirmed}
+                </p>
+              </div>
+            );
+          }
+
+          case "worker_registration_preview": {
+            const draft = card.draft;
+            return (
+              <div
+                key={cardId}
+                className="rounded-xl bg-wa-incoming dark:bg-wa-incoming border border-wa-border dark:border-wa-border p-4 shadow-sm"
+              >
+                <div className="flex items-center gap-2 mb-3">
+                  <User size={18} className="text-wa-accent" />
+                  <h4 className="text-sm font-bold text-wa-ink dark:text-wa-ink">
+                    Worker Registration Preview
+                  </h4>
+                </div>
+                <div className="bg-wa-surface dark:bg-wa-surface rounded-lg p-3 text-xs text-wa-muted dark:text-wa-muted space-y-1">
+                  <div className="flex justify-between gap-3">
+                    <span>Name:</span>
+                    <span className="font-semibold text-wa-ink dark:text-wa-ink text-right">
+                      {draft.name}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>Kaam:</span>
+                    <span className="font-semibold text-wa-ink dark:text-wa-ink text-right">
+                      {humanizeCategory(draft.category, lang)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>Hub:</span>
+                    <span className="font-semibold text-wa-ink dark:text-wa-ink text-right">
+                      {draft.hub_name}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>District:</span>
+                    <span className="font-semibold text-wa-ink dark:text-wa-ink text-right">
+                      {draft.district_name}, {draft.state_name}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>Mobile:</span>
+                    <span className="font-semibold text-wa-ink dark:text-wa-ink text-right">
+                      {draft.contact_masked}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>{t.fee_label}:</span>
+                    <span className="font-bold text-wa-ink dark:text-wa-ink tabular-nums">
+                      ₹{draft.appointment_fee_inr}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>{t.hold_label}:</span>
+                    <span className="font-bold text-wa-ink dark:text-wa-ink tabular-nums">
+                      {draft.slot_hold_amount_inr === 0
+                        ? t.pay_on_visit
+                        : `₹${draft.slot_hold_amount_inr}`}
+                    </span>
+                  </div>
+                  {draft.available_dates.length > 0 && (
+                    <div className="flex justify-between gap-3">
+                      <span>Dates:</span>
+                      <span className="font-semibold text-wa-ink dark:text-wa-ink text-right">
+                        {draft.available_dates.join(", ")}
+                      </span>
+                    </div>
+                  )}
+                  {draft.available_slots.length > 0 && (
+                    <div className="flex justify-between gap-3">
+                      <span>Slots:</span>
+                      <span className="font-semibold text-wa-ink dark:text-wa-ink text-right">
+                        {draft.available_slots
+                          .map((slot) => formatTime12h(slot))
+                          .join(", ")}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                {card.similar_hubs.length > 0 && (
+                  <div className="mt-3 rounded-lg bg-stale-bg p-3 text-xs text-stale-fg">
+                    <div className="font-semibold mb-1">
+                      Isi district me milta-julta hub mila:
+                    </div>
+                    <div>{card.similar_hubs.join(", ")}</div>
+                  </div>
+                )}
+                <p className="text-sm text-wa-ink dark:text-wa-ink mt-3">
+                  {card.prompt}
+                </p>
+                <QuickReplyChips
+                  replies={quickRepliesFor(card)}
+                  onQuickReply={onQuickReply}
+                />
+              </div>
+            );
+          }
+
+          case "worker_registered": {
+            const worker = card.worker;
+            const hub = card.hub as MarketHub;
+            return (
+              <div
+                key={cardId}
+                className="rounded-xl bg-confirmed-bg border border-confirmed-fg/20 p-4 shadow-sm"
+              >
+                <div className="flex items-center gap-2 mb-2">
+                  <CheckCheck size={20} className="text-confirmed-fg" />
+                  <h4 className="text-sm font-bold text-confirmed-fg">
+                    Registration Confirm Ho Gaya
+                  </h4>
+                </div>
+                <div className="bg-white dark:bg-wa-surface rounded-lg p-3 text-xs text-wa-muted dark:text-wa-muted space-y-1">
+                  <div className="flex justify-between gap-3">
+                    <span>Worker:</span>
+                    <span className="font-semibold text-confirmed-fg text-right">
+                      {worker.name} ({worker.worker_id})
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>Hub:</span>
+                    <span className="font-semibold text-confirmed-fg text-right">
+                      {hub.display_name}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>Kaam:</span>
+                    <span className="font-semibold text-confirmed-fg text-right">
+                      {humanizeCategory(worker.category, lang)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>{t.fee_label}:</span>
+                    <span className="font-bold text-confirmed-fg text-right tabular-nums">
+                      ₹{worker.appointment_fee_inr}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+          }
+
+          case "worker_availability_preview": {
+            return (
+              <div
+                key={cardId}
+                className="rounded-xl bg-wa-incoming dark:bg-wa-incoming border border-wa-border dark:border-wa-border p-4 shadow-sm"
+              >
+                <div className="flex items-center gap-2 mb-3">
+                  <AlertCircle size={18} className="text-wa-accent" />
+                  <h4 className="text-sm font-bold text-wa-ink dark:text-wa-ink">
+                    Availability Change Preview
+                  </h4>
+                </div>
+                <div className="bg-wa-surface dark:bg-wa-surface rounded-lg p-3 text-xs text-wa-muted dark:text-wa-muted space-y-1">
+                  <div className="flex justify-between gap-3">
+                    <span>Worker:</span>
+                    <span className="font-semibold text-wa-ink dark:text-wa-ink text-right">
+                      {card.worker_name}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>Hub:</span>
+                    <span className="font-semibold text-wa-ink dark:text-wa-ink text-right">
+                      {card.hub_name}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>Status:</span>
+                    <span className="font-semibold text-wa-ink dark:text-wa-ink text-right">
+                      {card.current_status} → {card.target_status}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>Affected bookings:</span>
+                    <span className="font-bold text-conflict-fg text-right tabular-nums">
+                      {card.affected_active_bookings}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-sm text-wa-ink dark:text-wa-ink mt-3">
+                  {card.message}
+                </p>
+                <QuickReplyChips
+                  replies={quickRepliesFor(card)}
+                  onQuickReply={onQuickReply}
+                />
+              </div>
+            );
+          }
+
+          case "worker_availability_updated": {
+            const worker = card.worker;
+            const hub = card.hub as MarketHub;
+            const isUnavailable = card.status === "unavailable_fog_illness";
+            return (
+              <div
+                key={cardId}
+                className={`rounded-xl border p-4 shadow-sm ${
+                  isUnavailable
+                    ? "bg-conflict-bg border-conflict-fg/20"
+                    : "bg-confirmed-bg border-confirmed-fg/20"
+                }`}
+              >
+                <div className="flex items-center gap-2 mb-2">
+                  {isUnavailable ? (
+                    <AlertCircle size={20} className="text-conflict-fg" />
+                  ) : (
+                    <CheckCheck size={20} className="text-confirmed-fg" />
+                  )}
+                  <h4
+                    className={`text-sm font-bold ${
+                      isUnavailable ? "text-conflict-fg" : "text-confirmed-fg"
+                    }`}
+                  >
+                    Availability Update Ho Gayi
+                  </h4>
+                </div>
+                <div className="bg-white dark:bg-wa-surface rounded-lg p-3 text-xs text-wa-muted dark:text-wa-muted space-y-1">
+                  <div className="flex justify-between gap-3">
+                    <span>Worker:</span>
+                    <span className="font-semibold text-wa-ink dark:text-wa-ink text-right">
+                      {worker.name}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>Hub:</span>
+                    <span className="font-semibold text-wa-ink dark:text-wa-ink text-right">
+                      {hub.display_name}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>Status:</span>
+                    <span className="font-semibold text-wa-ink dark:text-wa-ink text-right">
+                      {card.status}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span>Affected bookings:</span>
+                    <span className="font-bold text-wa-ink dark:text-wa-ink text-right tabular-nums">
+                      {card.affected_active_bookings}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-sm text-wa-ink dark:text-wa-ink mt-2">
+                  {card.message}
                 </p>
               </div>
             );

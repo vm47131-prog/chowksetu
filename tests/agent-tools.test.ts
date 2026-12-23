@@ -174,6 +174,42 @@ describe("agent-tools: zero-guessing disambiguation", () => {
   });
 });
 
+describe("agent-tools: get_worker_details hub alias tolerance", () => {
+  it("resolves short/aliased hub_id values before looking up the worker", async () => {
+    const repo = seedRepo();
+    const { repo: r, now, collector } = callDeps(repo, new Date("2026-12-17T10:00:00+05:30"));
+
+    const unavailable = await get_worker_details(
+      {
+        worker_id_or_name: "Amit Electrician",
+        hub_id: "kankarbagh",
+        date: "2026-12-19",
+        slot: "19:00",
+      },
+      { repo: r, now, collector },
+    );
+    expect(unavailable.status).toBe("worker_unavailable");
+
+    const stale = await get_worker_details(
+      { worker_id_or_name: "Ravi Carpenter", hub_id: "bailey_road" },
+      { repo: r, now, collector },
+    );
+    expect(stale.status).toBe("success");
+    if (stale.status === "success") {
+      expect(stale.worker.worker_id).toBe("W-005");
+    }
+
+    const raju = await get_worker_details(
+      { worker_id_or_name: "Raju Electrician", hub_id: "kankarbagh" },
+      { repo: r, now, collector },
+    );
+    expect(raju.status).toBe("success");
+    if (raju.status === "success") {
+      expect(raju.worker.worker_id).toBe("W-001");
+    }
+  });
+});
+
 describe("agent-tools: read-only preview & zero-hold worker", () => {
   it("propose_booking_hold on W-001 makes 0 writes, returns pay_full_on_visit", async () => {
     const repo = seedRepo();

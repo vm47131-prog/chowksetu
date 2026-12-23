@@ -7,6 +7,7 @@ import {
   type ChowkSetuRepository,
 } from "./repo";
 import { buildDemoSeed } from "./seed-data";
+import { CachingRepository } from "./repo/caching-repo";
 
 const GLOBAL_REPO_KEY = "__chowksetu_server_repo";
 const GLOBAL_SEEDED_KEY = "__chowksetu_seeded";
@@ -48,7 +49,10 @@ export async function getServerRepo(): Promise<{
     }
   }
 
-  const result = { repo, backend_mode: mode };
+  const result = {
+    repo: new CachingRepository(repo),
+    backend_mode: mode,
+  };
   (globalThis as any)[GLOBAL_REPO_KEY] = result;
   return result;
 }
@@ -68,7 +72,10 @@ export async function resetMemoryDemoRepo(): Promise<{
   for (const hub of hubs) await repo.putHub(hub);
   for (const worker of workers) await repo.putWorker(worker);
 
-  (globalThis as any)[GLOBAL_REPO_KEY] = { repo, backend_mode: "memory" };
+  (globalThis as any)[GLOBAL_REPO_KEY] = {
+    repo: new CachingRepository(repo),
+    backend_mode: "memory",
+  };
   (globalThis as any)[GLOBAL_SEEDED_KEY] = true;
 
   return {

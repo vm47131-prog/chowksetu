@@ -7,7 +7,7 @@ import {
 import { normalizeHubId } from "@/lib/hub-normalizer";
 import { WorkerCategorySchema } from "@/lib/schemas";
 import { getFreshnessStatus } from "@/lib/freshness";
-import { computeBookingBreakdown } from "@/lib/schemas";
+import { computeBookingBreakdown, resolveWorkerGeo } from "@/lib/schemas";
 import { getNowIST, registerWorkerWithHubCheck } from "@/lib/booking-service";
 import { isSlotLockActive } from "@/lib/slot-lock";
 import { getEnv } from "@/lib/env";
@@ -34,6 +34,10 @@ const RegisterBodySchema = z.object({
   hub_name: z.string().min(1),
   city_area: z.string().optional(),
   confirm_new_hub: z.boolean().optional(),
+  state_code: z.string().min(1).optional(),
+  state_name: z.string().min(1).optional(),
+  district_id: z.string().min(1).optional(),
+  district_name: z.string().min(1).optional(),
   worker: WorkerInputSchema,
 }).strict();
 
@@ -82,6 +86,8 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const hub_id = searchParams.get("hub_id") || undefined;
     const category = searchParams.get("category") || undefined;
+    const state = searchParams.get("state")?.trim().toLowerCase() || undefined;
+    const district = searchParams.get("district")?.trim().toLowerCase() || undefined;
 
     let workers = hub_id
       ? await repo.listWorkersByHub(hub_id)
@@ -89,6 +95,29 @@ export async function GET(req: Request) {
 
     if (category) {
       workers = workers.filter((w: WorkerProfile) => w.category === category);
+    }
+
+    if (state || district) {
+      const hubs = await repo.listHubs();
+      const hubMap = new Map(hubs.map((h) => [h.hub_id, h]));
+      workers = workers.filter((w: WorkerProfile) => {
+        const geo = resolveWorkerGeo(w, hubMap.get(w.hub_id));
+        if (
+          state &&
+          geo.state_code.toLowerCase() !== state &&
+          geo.state_name.toLowerCase() !== state
+        ) {
+          return false;
+        }
+        if (
+          district &&
+          geo.district_id.toLowerCase() !== district &&
+          geo.district_name.toLowerCase() !== district
+        ) {
+          return false;
+        }
+        return true;
+      });
     }
 
     const enriched = await enrichWorkers(repo, workers);
@@ -138,6 +167,10 @@ export async function POST(req: Request) {
       hub_name: parsed.hub_name,
       city_area: parsed.city_area,
       confirm_new_hub: parsed.confirm_new_hub,
+      state_code: parsed.state_code,
+      state_name: parsed.state_name,
+      district_id: parsed.district_id,
+      district_name: parsed.district_name,
       worker: {
         ...parsed.worker,
         worker_id,

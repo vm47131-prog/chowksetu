@@ -17,9 +17,16 @@ import {
   MessageCircle,
   Calendar,
 } from "lucide-react";
-import { MessageCards, BrowseWorkerCard, DirectBookingCard } from "./MessageCards";
+import {
+  MessageCards,
+  BrowseWorkerCard,
+  DirectBookingCard,
+  QuickReplyChips,
+} from "./MessageCards";
 import { WorkerChatFlow } from "./WorkerChatFlow";
-import { useVoiceInput, useVoiceOutput } from "./useVoice";
+import { useVoiceOutput } from "./useVoice";
+import { getSttProvider } from "@/lib/voice";
+import type { SttProvider } from "@/lib/voice/types";
 import {
   formatShortDate,
   formatTime12h,
@@ -43,6 +50,12 @@ import type {
 
 type Mode = "customer" | "worker";
 type CustomerThread = "ai" | "browse" | string; // string = booking_id for mini-threads
+const STT_LANGUAGES: Record<SupportedLang, string> = {
+  hinglish: "hi-IN",
+  hi: "hi-IN",
+  bho: "hi-IN",
+  en: "en-IN",
+};
 
 type ChatMessage = {
   role: "user" | "assistant";
@@ -96,9 +109,12 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
   // Customer state
   const [customerThread, setCustomerThread] = useState<CustomerThread>("ai");
   const [aiMessages, setAiMessages] = useState<ChatMessage[]>([]);
+  const [workerMessages, setWorkerMessages] = useState<ChatMessage[]>([]);
+  const [workerView, setWorkerView] = useState<"ai" | "direct">("ai");
   const [chatInput, setChatInput] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [autoSpeak, setAutoSpeak] = useState(false);
   const [bookingMiniThreads, setBookingMiniThreads] = useState<BookingMiniThread[]>([]);
 
   // Browse state
@@ -135,6 +151,11 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
   const [logoutError, setLogoutError] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const sttProviderRef = useRef<SttProvider | null>(null);
+  const voiceInputBaseRef = useRef("");
+  const [micSupported, setMicSupported] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [voiceHint, setVoiceHint] = useState<string | null>(null);
 
   const closeOtpModal = useCallback(() => {
     setShowOtpModal(false);
@@ -147,14 +168,50 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
   const t = LOCALES[lang];
   const { ttsSupported, speakingId, speak, stopSpeaking } = useVoiceOutput();
 
-  const handleVoiceTranscript = useCallback((text: string) => {
-    setChatInput((prev) => (prev ? `${prev} ${text}` : text));
+  useEffect(() => {
+    const provider = getSttProvider();
+    sttProviderRef.current = provider;
+    setMicSupported(provider.isSupported());
+    return () => {
+      provider.stop();
+      sttProviderRef.current = null;
+    };
   }, []);
 
-  const { supported: micSupported, listening, start: startMic, stop: stopMic } = useVoiceInput(
-    lang,
-    handleVoiceTranscript
-  );
+  const startMic = () => {
+    const provider = sttProviderRef.current;
+    if (!provider || listening) return;
+    if (!provider.isSupported()) {
+      setVoiceHint("Mic ke liye Chrome use karein");
+      return;
+    }
+
+    voiceInputBaseRef.current = chatInput.trim();
+    setVoiceHint(null);
+    setListening(true);
+    provider.start({
+      lang: STT_LANGUAGES[lang],
+      onResult: (transcript) => {
+        setChatInput(
+          [voiceInputBaseRef.current, transcript].filter(Boolean).join(" "),
+        );
+      },
+      onError: (error) => {
+        setListening(false);
+        setVoiceHint(
+          error === "not-allowed" || error === "service-not-allowed"
+            ? "Mic ke liye Chrome use karein"
+            : "Mic shuru nahi hua. Dobara koshish karein.",
+        );
+      },
+      onEnd: () => setListening(false),
+    });
+  };
+
+  const stopMic = () => {
+    sttProviderRef.current?.stop();
+    setListening(false);
+  };
 
   const fetchHubsWorkers = useCallback(async () => {
     try {
@@ -217,6 +274,7 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
     const handleReset = () => {
       fetchHubsWorkers();
       setAiMessages([]);
+      setWorkerMessages([]);
       setBookingMiniThreads([]);
       setBookingResult(null);
       setDirectBookingSlot(null);
@@ -228,7 +286,7 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [aiMessages, customerThread]);
+  }, [aiMessages, workerMessages, customerThread, mode]);
 
   // Initialize AI welcome message
   useEffect(() => {
@@ -243,21 +301,43 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
     }
   }, [customerThread, aiMessages.length, t.greeting_customer]);
 
+  useEffect(() => {
+    if (workerMessages.length === 0 && mode === "worker") {
+      setWorkerMessages([
+        {
+          role: "assistant",
+          text: t.greeting_worker,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    }
+  }, [mode, workerMessages.length, t.greeting_worker]);
+
+  const activeMessages = mode === "worker" ? workerMessages : aiMessages;
+
   const sendChatMessage = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || chatLoading) return;
+
+    const outgoingMode = mode;
+    const currentMessages =
+      outgoingMode === "worker" ? workerMessages : aiMessages;
+    const setCurrentMessages =
+      outgoingMode === "worker" ? setWorkerMessages : setAiMessages;
 
     const userMsg: ChatMessage = {
       role: "user",
       text: trimmed,
       timestamp: new Date().toISOString(),
     };
-    setAiMessages((prev) => [...prev, userMsg]);
+    setCurrentMessages((prev) => [...prev, userMsg]);
     setChatInput("");
     setChatError(null);
     setChatLoading(true);
 
-    const history = aiMessages.map((m) => ({ role: m.role, text: m.text })).slice(-6);
+    const history = currentMessages
+      .map((m) => ({ role: m.role, text: m.text }))
+      .slice(-16);
     history.push({ role: "user", text: trimmed });
 
     const controller = new AbortController();
@@ -267,7 +347,12 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: trimmed, history, ui_language: lang }),
+        body: JSON.stringify({
+          message: trimmed,
+          history,
+          ui_language: lang,
+          mode: outgoingMode,
+        }),
         signal: controller.signal,
       });
 
@@ -294,7 +379,7 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
             data.ui_cards.some((c) => c.type === "booking_confirmed"))
       );
 
-      setAiMessages((prev) => [
+      setCurrentMessages((prev) => [
         ...prev,
         {
           role: "assistant",
@@ -304,6 +389,19 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
           timestamp: new Date().toISOString(),
         },
       ]);
+      if (outgoingMode === "worker" && autoSpeak) {
+        speak(`msg_${currentMessages.length + 1}`, data.reply);
+      }
+
+      if (
+        cards.some(
+          (card) =>
+            card.type === "worker_registered" ||
+            card.type === "worker_availability_updated",
+        )
+      ) {
+        fetchHubsWorkers();
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         setChatError("The assistant took too long to respond. Please try again or use direct booking.");
@@ -661,6 +759,9 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
       const response = await fetch("/api/auth/logout", { method: "POST" });
       if (!response.ok) throw new Error(`Logout failed (${response.status})`);
       setAuthSession({ authenticated: false, mobile: null });
+      setWorkerMessages([]);
+      setAiMessages([]);
+      setChatError(null);
     } catch (error) {
       console.error("Failed to log out", error);
       setLogoutError(true);
@@ -914,10 +1015,11 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
           }}
         >
           <div className="max-w-4xl mx-auto p-4 space-y-3">
-            {mode === "customer" && customerThread === "ai" && (
+            {((mode === "customer" && customerThread === "ai") ||
+              (mode === "worker" && workerView === "ai")) && (
               <>
-                {/* Welcome State */}
-                {aiMessages.length <= 1 && (
+                {/* Customer Welcome State */}
+                {mode === "customer" && aiMessages.length <= 1 && (
                   <div className="flex flex-col items-center gap-4 py-8">
                     <div className="text-center mb-4">
                       <h3 className="text-lg font-bold text-wa-ink dark:text-wa-ink mb-2">
@@ -958,8 +1060,52 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
                   </div>
                 )}
 
+                {/* Worker Welcome State */}
+                {mode === "worker" && workerView === "ai" && workerMessages.length <= 1 && (
+                  <div className="flex flex-col items-center gap-4 py-6">
+                    <div className="text-center">
+                      <h3 className="text-lg font-bold text-wa-ink dark:text-wa-ink mb-2">
+                        {t.greeting_worker}
+                      </h3>
+                    </div>
+                    <QuickReplyChips
+                      replies={[
+                        {
+                          label: "Register karo",
+                          message: "Mera worker registration karna hai",
+                        },
+                        {
+                          label: "Aaj unavailable",
+                          message: "Main aaj available nahi hoon",
+                        },
+                        {
+                          label: "Wapas available",
+                          message: "Main wapas available hoon",
+                        },
+                      ]}
+                      onQuickReply={sendChatMessage}
+                    />
+                    <QuickReplyChips
+                      replies={Object.keys(CATEGORY_ICONS)
+                        .slice(0, 5)
+                        .map((cat) => ({
+                          label: humanizeCategory(cat, lang),
+                          message: `Main ${humanizeCategory(cat, lang)} ka kaam karta hoon`,
+                        }))}
+                      onQuickReply={sendChatMessage}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setWorkerView("direct")}
+                      className="text-xs text-wa-muted dark:text-wa-muted underline"
+                    >
+                      Direct worker form
+                    </button>
+                  </div>
+                )}
+
                 {/* Chat Messages */}
-                {aiMessages.map((msg, idx) => {
+                {activeMessages.map((msg, idx) => {
                   const isUser = msg.role === "user";
                   const msgId = `msg_${idx}`;
                   const visibleCards = (msg.cards ?? []).filter(
@@ -1189,20 +1335,45 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
                 </div>
               )}
 
-            {mode === "worker" && (
-              <WorkerChatFlow
-                lang={lang}
-                workers={workers}
-                onWorkerRegister={handleWorkerRegister}
-                onWorkerUnavailable={handleWorkerUnavailable}
-              />
+            {mode === "worker" && workerView === "direct" && (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setWorkerView("ai")}
+                  className="px-3 py-1.5 rounded-full bg-wa-surface dark:bg-wa-surface border border-wa-border dark:border-wa-border text-xs font-semibold text-wa-ink dark:text-wa-ink hover:bg-wa-accent hover:text-white transition-colors"
+                >
+                  AI Sahayak
+                </button>
+                <WorkerChatFlow
+                  lang={lang}
+                  workers={workers}
+                  onWorkerRegister={handleWorkerRegister}
+                  onWorkerUnavailable={handleWorkerUnavailable}
+                />
+              </div>
             )}
           </div>
         </div>
 
-        {/* Input Bar (Customer AI only) */}
-        {mode === "customer" && customerThread === "ai" && (
+        {/* Input Bar (Customer AI + Worker Sahayak) */}
+        {((mode === "customer" && customerThread === "ai") ||
+          (mode === "worker" && workerView === "ai")) && (
           <div className="bg-wa-panel dark:bg-wa-panel border-t border-wa-border dark:border-wa-border p-3">
+            {mode === "worker" && (
+              <div className="max-w-4xl mx-auto mb-2 flex justify-end">
+                <button
+                  type="button"
+                  aria-pressed={autoSpeak}
+                  disabled={!ttsSupported}
+                  onClick={() => setAutoSpeak((enabled) => !enabled)}
+                  className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-wa-muted dark:text-wa-muted hover:bg-wa-surface dark:hover:bg-wa-surface disabled:cursor-not-allowed disabled:opacity-50"
+                  title={ttsSupported ? "Auto-speak worker replies" : t.tts_unsupported}
+                >
+                  {autoSpeak ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                  Auto-Speak {autoSpeak ? "On" : "Off"}
+                </button>
+              </div>
+            )}
             <form onSubmit={handleChatSubmit} className="flex items-center gap-2 max-w-4xl mx-auto">
               <button
                 type="button"
@@ -1215,7 +1386,8 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
                     ? "bg-wa-surface dark:bg-wa-surface text-wa-ink dark:text-wa-ink hover:bg-wa-accent hover:text-white"
                     : "bg-wa-surface dark:bg-wa-surface text-wa-muted dark:text-wa-muted cursor-not-allowed"
                 }`}
-                title={micSupported ? t.mic_label : t.mic_unsupported}
+                title={micSupported ? t.mic_label : "Mic ke liye Chrome use karein"}
+                aria-label={listening ? "Stop voice input" : t.mic_label}
               >
                 <Mic size={20} />
               </button>
@@ -1234,6 +1406,20 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
                 <Send size={20} />
               </button>
             </form>
+            {(listening || voiceHint || !micSupported) && (
+              <p
+                role="status"
+                className={`max-w-4xl mx-auto mt-1 px-2 text-xs ${
+                  voiceHint || !micSupported
+                    ? "text-conflict-fg"
+                    : "text-wa-muted dark:text-wa-muted"
+                }`}
+              >
+                {listening
+                  ? "Sun raha hoon..."
+                  : voiceHint || "Mic ke liye Chrome use karein"}
+              </p>
+            )}
           </div>
         )}
       </main>

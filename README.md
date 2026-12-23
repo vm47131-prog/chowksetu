@@ -27,6 +27,24 @@ Dependence on physical presence keeps workers seeking jobs disconnected from cus
 - Session-authenticated mobile auto-fill and an ownership-mismatch guard that displays only a masked number, such as `98****3210`.
 - Self-service booking lookup, cancellation, and rescheduling, with clear `Status:` labels and booking date/slot times shown as IST wall-clock values.
 
+## Core Capabilities
+
+### 3-Tier Geo Filtering (State → District → Hub)
+
+Hub resolution is scoped State (`BR`) → District (`patna`) → Hub. Devanagari/Hindi aliases are expanded to Latin slugs (e.g., `कंकरबाग` → `kankarbagh`, `फुलवारी` → `phulwari`), and duplicate-hub/suggestion checks are district-scoped (`findSimilarHubs` filters candidates to the resolved district), so `BR → Patna → Hubs` maps consistently in every tool.
+
+### Mode-Gated Conversational Worker Tools
+
+Worker mode binds `propose_worker_registration`, `confirm_worker_registration`, and `set_worker_availability` (customer mode binds the booking tools instead). These tools:
+- mask PII (contacts are only ever shown as `98****3210`-style masks),
+- enforce session-mobile ownership checks (a different mobile returns `ownership_mismatch`),
+- coerce numeric input (`appointment_fee_inr: "300"` → `300`; bare numeric `contact: 9876543210` → `"9876543210"`),
+- require explicit Yes/No confirmation for previews and mutations.
+
+### Voice-First Support (Multilingual STT/TTS)
+
+Voice input uses the swappable `SttProvider` adapter in `src/lib/voice/`, defaulting to the free Web Speech API and ready for paid providers via `NEXT_PUBLIC_STT_PROVIDER`. The active UI locale maps to speech recognition languages such as `hi-IN` and `en-IN`; Worker Mode includes an Auto-Speak toggle, and spoken Hinglish numbers are normalized to integers before worker registration.
+
 ## Tech Stack & AWS Usage
 
 - Next.js, TypeScript, and Tailwind CSS.
@@ -65,7 +83,7 @@ npm test
 npm run build
 ```
 
-Latest test run: **117/117 passing across 9 test files**.
+Latest test run: **181/181 passing across 17 test files**.
 
 ## Project Structure
 
@@ -73,3 +91,46 @@ Latest test run: **117/117 passing across 9 test files**.
 - `src/components/chat/` - WhatsApp-style chat UI, booking cards, and voice/chat interactions.
 - `src/lib/repo/` - Repository interface and memory/DynamoDB adapters.
 - `tests/` - Unit and integration tests for booking, auth, APIs, persistence, and agent tools.
+
+## Future AGI Hacks — Observability, Resilience & Evals
+
+**Track:** Track 06 — Open Innovation  
+**Stack:** Next.js, TypeScript, Strands Agent SDK, DynamoDB, TraceAI (`@traceai/fi-core`), Multi-Provider LLM Router (`Groq → Gemini → OpenRouter`)
+
+### How ChowkSetu Avoids Hallucinating
+
+- Tool-grounded answers only (worker availability, fees, slots, hub details fetched live from DynamoDB tools: `search_workers_by_hub`, `get_worker_details`, `propose_booking_hold`).
+- Explicit ambiguity & stale-data handling (warns when records are >24h old and asks to disambiguate duplicate worker names like Raju Electrician).
+- Booking & PII guardrails (`sanitizeString()` masks raw 10-digit Indian mobile numbers to `90****0002` in final replies and TraceAI spans; critical queries bypass cache).
+- TraceAI `chat.turn` span attributes: `agent.mode`, `geo.state`, `geo.district`, `geo.hub_id` (plus `chat.ui_language`, `chat.history_length`, `chat.message_length`, `chat.session_authenticated`).
+- Multi-provider fallback (`Groq → Gemini → OpenRouter`) with 12s per-provider timeout and 42s total turn budget.
+
+### Live Eval Progress (20-case Hinglish / Hindi / Bhojpuri suite)
+
+| Phase | Live Eval | Unit Tests | Verified Changes |
+| --- | ---: | ---: | --- |
+| Baseline (Before) | 20/20 deterministic | 178/178 unit tests | Raw PII echo (`9000000002`), `get_worker_details` `not_found`, script mixing, 429 burst timeouts |
+| Pass 1 (Pacing + Rules) | 20/20 deterministic | 178/178 unit tests | Added `--delay-ms=2000` pacing, script-mirroring rules, initial reply sanitization |
+| Pass 2 (Root-Cause Fixes) | 20/20 deterministic | 178/178 unit tests | Resolved hub aliases (`kankarbagh`, `bailey_road`) via `resolveHubQuery`, verified `90****0002` masking, enforced literal `/worker` route |
+
+Remaining live variances (Pass 2):
+- One stray Devanagari word (`बजे`) in `discovery_hinglish_labour_danapur`.
+- One transient provider 429/degraded reply in `emergency_hindi_gas_leak`.
+
+### Reproduce
+
+```sh
+npm run eval:hinglish
+npm run eval:hinglish -- --live --delay-ms=2000
+```
+
+- `npm run eval:hinglish` — 20/20 deterministic + 5/5 faithfulness self-tests.
+- `npm run eval:hinglish -- --live --delay-ms=2000` — paced live evaluation with 2s between cases.
+
+### TraceAI Screenshots
+
+Placeholder screenshots:
+
+- `docs/screenshots/trace-error-before.png`
+- `docs/screenshots/trace-ok-after.png`
+- `docs/screenshots/eval-18-20.png`

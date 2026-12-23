@@ -10,17 +10,22 @@
     "test": "vitest run",
     "seed:demo": "node --env-file-if-exists=.env.local ./node_modules/tsx/dist/cli.mjs scripts/seed-demo.ts",
     "race:demo": "node --env-file-if-exists=.env.local ./node_modules/tsx/dist/cli.mjs scripts/race-proof.ts",
-    "agent:smoke": "node --env-file-if-exists=.env.local ./node_modules/tsx/dist/cli.mjs scripts/agent-smoke.ts"
+    "agent:smoke": "node --env-file-if-exists=.env.local ./node_modules/tsx/dist/cli.mjs scripts/agent-smoke.ts",
+    "eval:hinglish": "node --env-file-if-exists=.env.local ./node_modules/tsx/dist/cli.mjs scripts/evals-hinglish.ts"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.700.0",
     "@aws-sdk/lib-dynamodb": "^3.700.0",
     "@google/genai": "^2.32.0",
+    "@modelcontextprotocol/client": "^2.6.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@opentelemetry/api": "^1.10.0",
     "@strands-agents/sdk": "^1.29.0",
+    "@traceai/fi-core": "^1.4.2",
     "lucide-react": "^1.94.0",
     "next": "^15.2.0",
     "next-themes": "^0.4.6",
+    "openai": "^7.82.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zod": "^4.6.7"

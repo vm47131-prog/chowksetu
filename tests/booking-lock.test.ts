@@ -428,6 +428,60 @@ describe("booking-lock: hub normalization guard", () => {
     expect(result.hub?.hub_id).toBe("boring-road-crossing");
     expect(result.worker?.hub_id).toBe("boring-road-crossing");
   });
+
+  it("scopes similar_hub_found checks to the requested district", async () => {
+    const repo = seedRepo();
+    const workerBase = {
+      name: "District Worker",
+      contact: "+91-90000-00000",
+      category: "electrician" as const,
+      experience_years: 1,
+      appointment_fee_inr: 200,
+      slot_hold_amount_inr: 0,
+      skills: [],
+      seasonal_tags: [],
+      available_dates: ["2026-12-18"],
+      available_slots: ["19:00"],
+      last_confirmed_at: "2026-12-17T10:00:00+05:30",
+      status: "active" as const,
+      work_photo_urls: [],
+      unavailable_dates: [],
+    };
+
+    const allowedInGaya = await registerWorkerWithHubCheck(repo, {
+      hub_name: "kankar bagh mkt",
+      district_id: "gaya",
+      district_name: "Gaya",
+      confirm_new_hub: false,
+      worker: { ...workerBase, worker_id: "W-GAYA" },
+    });
+    expect(allowedInGaya.status).toBe("registered");
+    expect(allowedInGaya.hub?.district_id).toBe("gaya");
+    expect(allowedInGaya.hub?.district_name).toBe("Gaya");
+    expect(allowedInGaya.hub?.geo_pk).toBe("BR#gaya");
+    expect(allowedInGaya.worker?.district_id).toBe("gaya");
+    expect(allowedInGaya.worker?.geo_pk).toBe("BR#gaya");
+
+    const blockedInPatna = await registerWorkerWithHubCheck(repo, {
+      hub_name: "kankar bagh mkt",
+      district_id: "patna",
+      confirm_new_hub: false,
+      worker: { ...workerBase, worker_id: "W-PATNA" },
+    });
+    expect(blockedInPatna.status).toBe("similar_hub_found");
+    expect(blockedInPatna.suggestions).toContain("Kankarbagh Main Market");
+
+    const sameNameDifferentDistrict = await registerWorkerWithHubCheck(repo, {
+      hub_name: "Danapur Bazaar",
+      district_id: "gaya",
+      district_name: "Gaya",
+      confirm_new_hub: false,
+      worker: { ...workerBase, worker_id: "W-DANAPUR-GAYA" },
+    });
+    expect(sameNameDifferentDistrict.status).toBe("registered");
+    expect(sameNameDifferentDistrict.hub?.district_id).toBe("gaya");
+    expect(sameNameDifferentDistrict.hub?.hub_id).not.toBe("danapur-bazaar");
+  });
 });
 
 describe("booking-lock: DynamoDBRepository mocked client", () => {

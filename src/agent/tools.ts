@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { tool } from "@strands-agents/sdk";
-import { buildSlotKey, computeBookingBreakdown, type MarketHub, type SlotLock, type WorkerProfile } from "../lib/schemas";
+import { buildSlotKey, computeBookingBreakdown, type MarketHub, type SlotLock, type WorkerProfile, type WorkerStatus } from "../lib/schemas";
 import { getFreshnessStatus, type FreshnessStatus } from "../lib/freshness";
 import { findSimilarHubs, normalizeHubId } from "../lib/hub-normalizer";
 import { normalizeIndianMobile } from "../lib/mobile";
@@ -8,6 +8,15 @@ import { isSlotLockActive } from "../lib/slot-lock";
 import { getNowIST, findBackupWorkers, bookWorkerSlot, findNextDayAlternative, buildAlternativeOptions, cancelBooking, rescheduleBooking, getBookingById, type AlternativeOption, type BackupEntry, type BookResult } from "../lib/booking-service";
 import { getEnv } from "../lib/env";
 import type { ChowkSetuRepository } from "../lib/repo/types";
+import { startSpan, type TraceSpan } from "../lib/observability/trace";
+import {
+  createWorkerTools,
+  propose_worker_registration,
+  confirm_worker_registration,
+  set_worker_availability,
+} from "./tools/worker-tools";
+
+export type AgentMode = "customer" | "worker";
 
 export type BookingBreakdown = ReturnType<typeof computeBookingBreakdown>;
 
@@ -39,6 +48,27 @@ export type DisambiguationCandidate = {
   freshness: FreshnessStatus;
 };
 
+export type QuickReplyOption = {
+  label: string;
+  message: string;
+};
+
+export type WorkerRegistrationDraft = {
+  name: string;
+  category: WorkerProfile["category"];
+  hub_name: string;
+  city_area?: string;
+  state_code: string;
+  state_name: string;
+  district_id: string;
+  district_name: string;
+  appointment_fee_inr: number;
+  slot_hold_amount_inr: number;
+  contact_masked: string;
+  available_dates: string[];
+  available_slots: string[];
+};
+
 export type AgentUiCard =
   | { type: "worker_list"; hub: MarketHub; workers: WorkerCardData[] }
   | { type: "hub_choices"; query: string; candidates: MarketHub[] }
@@ -48,7 +78,11 @@ export type AgentUiCard =
   | { type: "booking_cancelled"; booking: SlotLock; cancelled_at: string | null; cancelled_reason: string | null }
   | { type: "booking_rescheduled"; old_booking: SlotLock; new_booking: SlotLock; rescheduled_from_booking_id: string }
   | { type: "slot_conflict"; slot_key: string; reason: string; existing_created_at: string | null; backup_workers: Array<{ worker: WorkerProfile; freshness: FreshnessStatus; breakdown: BookingBreakdown }>; next_day_alternative?: AlternativeOption | null; alternatives?: AlternativeOption[] }
-  | { type: "worker_unavailable"; worker_id: string; worker_name: string; hub_id: string; date: string; slot_time: string; reason: string; next_day_alternative?: AlternativeOption | null; alternatives?: AlternativeOption[] };
+  | { type: "worker_unavailable"; worker_id: string; worker_name: string; hub_id: string; date: string; slot_time: string; reason: string; next_day_alternative?: AlternativeOption | null; alternatives?: AlternativeOption[] }
+  | { type: "worker_registration_preview"; draft: WorkerRegistrationDraft; normalized_hub_id: string; similar_hubs: string[]; requires_confirmation: true; prompt: string; quick_replies?: QuickReplyOption[] }
+  | { type: "worker_registered"; worker: WorkerProfile; hub: MarketHub }
+  | { type: "worker_availability_preview"; worker_id: string; worker_name: string; hub_id: string; hub_name: string; current_status: WorkerStatus; target_status: WorkerStatus; affected_active_bookings: number; affected_bookings_count?: number; requires_confirmation: true; message: string; quick_replies?: QuickReplyOption[] }
+  | { type: "worker_availability_updated"; worker: WorkerProfile; hub: MarketHub; previous_status: WorkerStatus; status: WorkerStatus; affected_bookings: Array<{ slot_key: string; booking_id: string; backup_workers?: BackupEntry[] }>; affected_active_bookings: number; message: string };
 
 export type AgentTurnCollector = {
   tool_trace: ToolTraceItem[];
@@ -60,7 +94,50 @@ export type AgentToolDeps = {
   now?: Date;
   collector: AgentTurnCollector;
   sessionMobile?: string | null;
+  traceParent?: TraceSpan;
+  mode?: AgentMode;
 };
+
+export function instrumentToolCallback<TInput, TResult>(
+  toolName: string,
+  deps: AgentToolDeps,
+  callback: (input: TInput) => Promise<TResult> | TResult,
+): (input: TInput) => Promise<TResult> {
+  return async (input: TInput): Promise<TResult> => {
+    const startedAt = Date.now();
+    const span = startSpan(
+      `tool.${toolName}`,
+      { "tool.name": toolName },
+      deps.traceParent,
+    );
+    const traceItemsBefore = deps.collector.tool_trace.length;
+    const cardsBefore = deps.collector.ui_cards.length;
+
+    try {
+      const result = await callback(input);
+      const traceItemsAfter = deps.collector.tool_trace.length;
+      const lastTrace =
+        traceItemsAfter > traceItemsBefore
+          ? deps.collector.tool_trace[traceItemsAfter - 1]
+          : undefined;
+      span.setAttributes({
+        "tool.status": lastTrace?.status ?? "unknown",
+        "tool.duration_ms": Date.now() - startedAt,
+        "tool.trace_items_added": traceItemsAfter - traceItemsBefore,
+        "tool.ui_cards_added": deps.collector.ui_cards.length - cardsBefore,
+      });
+      span.end();
+      return result;
+    } catch (error) {
+      span.setAttributes({
+        "tool.duration_ms": Date.now() - startedAt,
+      });
+      span.fail(error);
+      span.end();
+      throw error;
+    }
+  };
+}
 
 function validateToolMobile(
   toolName: string,
@@ -300,8 +377,17 @@ export async function get_worker_details(
   const { repo, now, collector } = deps;
   const { worker_id_or_name, hub_id, date, slot } = input;
 
-  const workers = hub_id ? await repo.listWorkersByHub(hub_id) : await repo.listAllWorkers();
   const hubs = await repo.listHubs();
+  const hubResolution = hub_id ? resolveHubQuery(hub_id, hubs) : null;
+  const resolvedHubId =
+    hub_id === undefined
+      ? undefined
+      : hubResolution?.kind === "matched"
+        ? hubResolution.hub.hub_id
+        : hub_id;
+  const workers = resolvedHubId
+    ? await repo.listWorkersByHub(resolvedHubId)
+    : await repo.listAllWorkers();
 
   const query = worker_id_or_name.trim();
 
@@ -327,9 +413,39 @@ export async function get_worker_details(
   }
 
   const queryTokens = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const nameMatches = workers.filter((w) =>
+  const strictNameMatches = workers.filter((w) =>
     queryTokens.every((token) => w.name.toLowerCase().includes(token))
   );
+
+  let nameMatches = strictNameMatches;
+  if (nameMatches.length === 0 && queryTokens.length > 0) {
+    const categoryAliases: Record<string, string> = {
+      electrician: "electrician",
+      plumber: "plumber",
+      carpenter: "carpenter",
+      painter: "painter",
+      labour: "labour_helper",
+      labourer: "labour_helper",
+      labour_helper: "labour_helper",
+      helper: "labour_helper",
+    };
+    const [firstNameToken, ...restTokens] = queryTokens;
+    const categoryHint = restTokens
+      .map((token) => categoryAliases[token])
+      .find((category): category is string => Boolean(category));
+
+    nameMatches = workers.filter((w) => {
+      const workerTokens = w.name.toLowerCase().split(/\s+/).filter(Boolean);
+      const workerFirstName = workerTokens[0] ?? "";
+      const firstNameMatches =
+        workerFirstName === firstNameToken ||
+        workerFirstName.startsWith(firstNameToken) ||
+        firstNameToken.startsWith(workerFirstName);
+      if (!firstNameMatches) return false;
+      if (!categoryHint) return true;
+      return w.category === categoryHint || workerTokens.includes(categoryHint);
+    });
+  }
 
   if (nameMatches.length === 0) {
     collector.tool_trace.push({ tool: "get_worker_details", status: "not_found", summary: `No worker matches "${worker_id_or_name}"` });
@@ -887,7 +1003,8 @@ export async function reschedule_booking(
   return { status: "rescheduled", booking_id, booking };
 }
 
-export function createAgentTools(deps: AgentToolDeps) {
+export function createAgentTools(deps: AgentToolDeps, modeOverride?: AgentMode) {
+  const mode: AgentMode = modeOverride ?? deps.mode ?? "customer";
   const searchWorkersSchema = z.object({
     hub_query: z.string().min(1),
     category: z.enum(["electrician", "plumber", "carpenter", "painter", "labour_helper"]).optional(),
@@ -898,6 +1015,8 @@ export function createAgentTools(deps: AgentToolDeps) {
   const getWorkerDetailsSchema = z.object({
     worker_id_or_name: z.string().min(1),
     hub_id: z.string().min(1).optional(),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    slot: z.string().regex(/^\d{2}:\d{2}$/).optional(),
   });
 
   const proposeBookingHoldSchema = z.object({
@@ -942,54 +1061,84 @@ export function createAgentTools(deps: AgentToolDeps) {
     explicit_confirmed: z.boolean(),
   });
 
-  return [
+  const locationTools = [
     tool({
       name: "search_workers_by_hub",
       description: "Search workers by hub query, with optional category, date, and seasonal tag filters.",
       inputSchema: searchWorkersSchema,
-      callback: async (input) => search_workers_by_hub(input, deps),
+      callback: instrumentToolCallback("search_workers_by_hub", deps, (input) =>
+        search_workers_by_hub(input, deps),
+      ),
     }),
     tool({
       name: "get_worker_details",
       description: "Get details for a specific worker by ID or name.",
       inputSchema: getWorkerDetailsSchema,
-      callback: async (input) => get_worker_details(input, deps),
+      callback: instrumentToolCallback("get_worker_details", deps, (input) =>
+        get_worker_details(input, deps),
+      ),
     }),
+  ];
+
+  if (mode === "worker") {
+    return [...locationTools, ...createWorkerTools({ ...deps, mode: "worker" })];
+  }
+
+  return [
+    ...locationTools,
     tool({
       name: "propose_booking_hold",
       description: "Preview a booking hold without writing to the database.",
       inputSchema: proposeBookingHoldSchema,
-      callback: async (input) => propose_booking_hold(input, deps),
+      callback: instrumentToolCallback("propose_booking_hold", deps, (input) =>
+        propose_booking_hold(input, deps),
+      ),
     }),
     tool({
       name: "book_worker_slot",
       description: "Book a worker slot (requires explicit customer confirmation).",
       inputSchema: bookWorkerSlotSchema,
-      callback: async (input) => book_worker_slot(input, deps),
+      callback: instrumentToolCallback("book_worker_slot", deps, (input) =>
+        book_worker_slot(input, deps),
+      ),
     }),
     tool({
       name: "lookup_booking",
       description: "Look up an existing booking by booking ID and mobile number (ownership verified).",
       inputSchema: lookupBookingSchema,
-      callback: async (input) => lookup_booking(input, deps),
+      callback: instrumentToolCallback("lookup_booking", deps, (input) =>
+        lookup_booking(input, deps),
+      ),
     }),
     tool({
       name: "list_my_bookings",
       description: "List bookings belonging to the authenticated session. Takes no arguments.",
       inputSchema: listMyBookingsSchema,
-      callback: async () => list_my_bookings(deps),
+      callback: instrumentToolCallback("list_my_bookings", deps, () =>
+        list_my_bookings(deps),
+      ),
     }),
     tool({
       name: "cancel_booking",
       description: "Cancel an existing booking (requires explicit customer confirmation and matching mobile).",
       inputSchema: cancelBookingSchema,
-      callback: async (input) => cancel_booking(input, deps),
+      callback: instrumentToolCallback("cancel_booking", deps, (input) =>
+        cancel_booking(input, deps),
+      ),
     }),
     tool({
       name: "reschedule_booking",
       description: "Reschedule an existing booking to a new date/slot (requires explicit customer confirmation and matching mobile).",
       inputSchema: rescheduleBookingSchema,
-      callback: async (input) => reschedule_booking(input, deps),
+      callback: instrumentToolCallback("reschedule_booking", deps, (input) =>
+        reschedule_booking(input, deps),
+      ),
     }),
   ];
 }
+
+export {
+  propose_worker_registration,
+  confirm_worker_registration,
+  set_worker_availability,
+};

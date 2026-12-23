@@ -7,7 +7,7 @@ import type {
   SlotLock,
   WorkerProfile,
 } from "./types";
-import { SlotLockSchema } from "../schemas";
+import { applyHubGeoDefaults, SlotLockSchema } from "../schemas";
 import { isSlotLockActive } from "../slot-lock";
 import { normalizeIndianMobile } from "../mobile";
 
@@ -117,7 +117,7 @@ export function createMemoryRepository(
 
     async putHub(hub: MarketHub): Promise<void> {
       await ensureLoaded();
-      store.set(`${HUB_PREFIX}${hub.hub_id}`, clone(hub));
+      store.set(`${HUB_PREFIX}${hub.hub_id}`, clone(applyHubGeoDefaults(hub)));
       await persist();
     },
 

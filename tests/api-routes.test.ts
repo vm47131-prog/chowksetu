@@ -20,10 +20,18 @@ import { POST as postDemoReset } from "@/app/api/demo/reset/route";
 import { resetMemoryDemoRepo } from "@/lib/server-repo";
 import { createSessionToken } from "@/lib/auth/session";
 
-function mkReq(url: string, method = "GET", body?: unknown) {
+function mkReq(
+  url: string,
+  method = "GET",
+  body?: unknown,
+  headers?: Record<string, string>,
+) {
   return new Request(`http://localhost${url}`, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : {},
+    headers: {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(headers ?? {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
 }
@@ -67,6 +75,40 @@ describe("API Routes", () => {
       expect(data.race_demo_target).toBeDefined();
       expect(data.race_demo_target?.worker_id).toBe("W-002");
       expect(data.stale_threshold_hours).toBe(24);
+    });
+
+    it("filters by state, district, and q while preserving response shape", async () => {
+      const filtered = await getHubs(mkReq("/api/hubs?state=BR&district=patna"));
+      expect(filtered.status).toBe(200);
+      const filteredData = await resJson(filtered);
+      expect(Object.keys(filteredData).sort()).toEqual([
+        "backend_mode",
+        "hubs",
+        "race_demo_target",
+        "stale_threshold_hours",
+      ]);
+      expect(filteredData.hubs).toHaveLength(4);
+      for (const hub of filteredData.hubs) {
+        expect(hub.state_code).toBe("BR");
+        expect(hub.state_name).toBe("Bihar");
+        expect(hub.district_id).toBe("patna");
+        expect(hub.district_name).toBe("Patna");
+        expect(hub.geo_pk).toBe("BR#patna");
+      }
+
+      const hindiQuery = await getHubs(
+        mkReq(`/api/hubs?q=${encodeURIComponent("कंकरबाग")}`),
+      );
+      const hindiData = await resJson(hindiQuery);
+      expect(hindiData.hubs).toHaveLength(1);
+      expect(hindiData.hubs[0].display_name).toBe("Kankarbagh Main Market");
+
+      const empty = await getHubs(mkReq("/api/hubs?state=GJ&district=ahmedabad"));
+      const emptyData = await resJson(empty);
+      expect(emptyData.hubs).toEqual([]);
+      expect(emptyData.backend_mode).toBe("memory");
+      expect(emptyData.stale_threshold_hours).toBe(24);
+      expect(emptyData).toHaveProperty("race_demo_target");
     });
   });
 
@@ -117,6 +159,38 @@ describe("API Routes", () => {
       expect(data.worker?.name).toBe("New Worker");
       expect(data.worker?.worker_id).toMatch(/^W-[A-Z0-9]{8}$/);
       expect(data.worker?.status).toBe("active");
+    });
+
+    it("allows a similar hub name in a different district", async () => {
+      const res = await postWorkers(
+        mkReq(
+          "/api/workers",
+          "POST",
+          {
+            hub_name: "kankar bagh mkt",
+            district_id: "gaya",
+            district_name: "Gaya",
+            worker: {
+              name: "Gaya Worker",
+              contact: "+91-90000-00102",
+              category: "electrician",
+              experience_years: 1,
+              appointment_fee_inr: 200,
+              available_dates: ["2026-12-18"],
+              available_slots: ["19:00"],
+            },
+          },
+          { "x-forwarded-for": "198.51.100.20" },
+        ),
+      );
+      expect(res.status).toBe(201);
+      const data = await resJson(res);
+      expect(data.status).toBe("registered");
+      expect(data.hub?.district_id).toBe("gaya");
+      expect(data.hub?.district_name).toBe("Gaya");
+      expect(data.hub?.geo_pk).toBe("BR#gaya");
+      expect(data.worker?.district_id).toBe("gaya");
+      expect(data.worker?.geo_pk).toBe("BR#gaya");
     });
   });
 
@@ -272,6 +346,25 @@ describe("API Routes", () => {
         ),
       ).toBe(true);
     });
+
+    it("filters workers by state and district and keeps contact stripping intact", async () => {
+      const res = await getWorkers(mkReq("/api/workers?state=BR&district=patna"));
+      expect(res.status).toBe(200);
+      const data = await resJson(res);
+      expect(data.workers).toHaveLength(12);
+      for (const worker of data.workers) {
+        expect(worker.state_code).toBe("BR");
+        expect(worker.district_id).toBe("patna");
+        expect(worker.geo_pk).toBe("BR#patna");
+        expect(worker.contact).toBeUndefined();
+      }
+
+      const empty = await getWorkers(
+        mkReq("/api/workers?state=GJ&district=ahmedabad"),
+      );
+      const emptyData = await resJson(empty);
+      expect(emptyData.workers).toEqual([]);
+    });
   });
 
   describe("POST /api/workers/unavailable", () => {
@@ -386,6 +479,58 @@ describe("API Routes", () => {
         expect(data.error).not.toContain("AIza");
       } finally {
         if (origKey) process.env.GEMINI_API_KEY = origKey;
+      }
+    });
+
+    it("customer mode keeps the /worker registration fast path", async () => {
+      const res = await postChat(
+        mkReq(
+          "/api/chat",
+          "POST",
+          {
+            message: "electrician register karna hai",
+            mode: "customer",
+          },
+          { "x-forwarded-for": "198.51.100.41" },
+        ),
+      );
+      expect(res.status).toBe(200);
+      const data = await resJson(res);
+      expect(data.fast_path).toBe("worker_registration_route");
+      expect(data.reply).toContain("/worker");
+    });
+
+    it("worker mode bypasses the /worker redirect fast path", async () => {
+      const origEnv = {
+        GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+        GROQ_API_KEY: process.env.GROQ_API_KEY,
+        OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
+      };
+      delete process.env.GEMINI_API_KEY;
+      delete process.env.GROQ_API_KEY;
+      delete process.env.OPENROUTER_API_KEY;
+
+      try {
+        const res = await postChat(
+          mkReq(
+            "/api/chat",
+            "POST",
+            {
+              message: "electrician register karna hai",
+              mode: "worker",
+            },
+            { "x-forwarded-for": "198.51.100.42" },
+          ),
+        );
+        expect(res.status).toBe(503);
+        const data = await resJson(res);
+        expect(data.fast_path).toBeUndefined();
+        expect(data.error).toContain("GEMINI_API_KEY");
+      } finally {
+        for (const [key, value] of Object.entries(origEnv)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
       }
     });
   });

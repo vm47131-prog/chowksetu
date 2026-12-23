@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  MarketHubSchema,
   WorkerProfileSchema,
   SlotLockSchema,
   computeBookingBreakdown,
@@ -83,6 +84,23 @@ describe("SlotLockSchema", () => {
   });
 });
 
+describe("MarketHubSchema geo defaults", () => {
+  it("applies Patna/Bihar defaults and computes geo_pk when omitted", () => {
+    const parsed = MarketHubSchema.parse({
+      hub_id: "test-hub",
+      display_name: "Test Hub",
+      city_area: "Test, Patna",
+      aliases: [],
+      created_at: "2026-12-01T09:00:00+05:30",
+    });
+    expect(parsed.state_code).toBe("BR");
+    expect(parsed.state_name).toBe("Bihar");
+    expect(parsed.district_id).toBe("patna");
+    expect(parsed.district_name).toBe("Patna");
+    expect(parsed.geo_pk).toBe("BR#patna");
+  });
+});
+
 describe("normalizeHubId & findSimilarHubs", () => {
   const hubs: MarketHub[] = [
     {
@@ -130,6 +148,26 @@ describe("normalizeHubId & findSimilarHubs", () => {
   it("returns empty for unrelated Patna Junction South", () => {
     const r = findSimilarHubs("Patna Junction South", hubs);
     expect(r).toEqual([]);
+  });
+
+  it("resolves Devanagari hub aliases and preserves unknown Devanagari input", () => {
+    expect(normalizeHubId("कंकरबाग")).toBe("kankarbagh");
+    expect(normalizeHubId("दानापुर")).toBe("danapur");
+    expect(normalizeHubId("फुलवारी")).toBe("phulwari");
+    expect(normalizeHubId("बेली रोड")).toBe("bailey-road");
+    expect(normalizeHubId("अज्ञात चौक")).not.toBe("");
+    expect(normalizeHubId("अज्ञात चौक")).toContain("अज्ञात");
+
+    expect(findSimilarHubs("कंकरबाग", hubs)[0]?.display_name).toBe(
+      "Kankarbagh Main Market",
+    );
+    expect(findSimilarHubs("दानापुर", hubs)[0]?.display_name).toBe("Danapur Bazaar");
+    expect(findSimilarHubs("फुलवारी", hubs)[0]?.display_name).toBe(
+      "Phulwari Sharif Haat",
+    );
+    expect(findSimilarHubs("बेली रोड", hubs)[0]?.display_name).toBe(
+      "Bailey Road Chowk",
+    );
   });
 });
 
@@ -184,5 +222,32 @@ describe("buildDemoSeed", () => {
     );
     expect(backup).toBeDefined();
     expect(raceDemoTarget.category).toBe("electrician");
+  });
+
+  it("populates matching Patna geo metadata on all 4 hubs and 12 workers", () => {
+    const { hubs, workers } = buildDemoSeed("2026-12-17");
+
+    expect(hubs).toHaveLength(4);
+    expect(workers).toHaveLength(12);
+    expect(hubs.map((h) => h.hub_id)).toEqual([
+      "kankarbagh-main-market",
+      "bailey-road-chowk",
+      "danapur-bazaar",
+      "phulwari-sharif-haat",
+    ]);
+
+    for (const hub of hubs) {
+      expect(hub.state_code).toBe("BR");
+      expect(hub.state_name).toBe("Bihar");
+      expect(hub.district_id).toBe("patna");
+      expect(hub.district_name).toBe("Patna");
+      expect(hub.geo_pk).toBe("BR#patna");
+    }
+
+    for (const worker of workers) {
+      expect(worker.state_code).toBe("BR");
+      expect(worker.district_id).toBe("patna");
+      expect(worker.geo_pk).toBe("BR#patna");
+    }
   });
 });

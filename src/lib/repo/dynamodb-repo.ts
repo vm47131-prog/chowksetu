@@ -18,6 +18,7 @@ import type {
 } from "./types";
 import { getEnv } from "../env";
 import { normalizeIndianMobile } from "../mobile";
+import { applyHubGeoDefaults } from "../schemas";
 
 const AUDIT_PREFIX = "AUDIT#";
 const LOCK_RECORD_TYPE = "lock";
@@ -74,7 +75,7 @@ export class DynamoDBRepository implements ChowkSetuRepository {
     await this.doc.send(
       new PutCommand({
         TableName: this.tables.DYNAMODB_TABLE_HUBS,
-        Item: { ...hub },
+        Item: { ...applyHubGeoDefaults(hub) },
       }),
     );
   }
