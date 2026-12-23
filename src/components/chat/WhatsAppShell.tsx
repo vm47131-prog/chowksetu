@@ -951,7 +951,7 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
       </aside>
 
       {/* Main Chat Area */}
-      <main className="flex-1 flex flex-col">
+      <main className="flex-1 flex min-w-0 flex-col">
         {/* Compact top strip (mobile / narrow): sidebar toggle, Demo Slot, and auth */}
         <header className="min-h-10 bg-wa-panel dark:bg-wa-panel border-b border-wa-border dark:border-wa-border flex items-center justify-between gap-2 px-2 py-1">
           <button
@@ -1358,7 +1358,7 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
         {/* Input Bar (Customer AI + Worker Sahayak) */}
         {((mode === "customer" && customerThread === "ai") ||
           (mode === "worker" && workerView === "ai")) && (
-          <div className="bg-wa-panel dark:bg-wa-panel border-t border-wa-border dark:border-wa-border p-3">
+          <div className="min-w-0 border-t border-white/10 bg-slate-950/95 p-3 pl-[6rem] lg:pl-3">
             {mode === "worker" && (
               <div className="max-w-4xl mx-auto mb-2 flex justify-end">
                 <button
@@ -1366,60 +1366,76 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
                   aria-pressed={autoSpeak}
                   disabled={!ttsSupported}
                   onClick={() => setAutoSpeak((enabled) => !enabled)}
-                  className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-wa-muted dark:text-wa-muted hover:bg-wa-surface dark:hover:bg-wa-surface disabled:cursor-not-allowed disabled:opacity-50"
+                  className={`inline-flex items-center rounded-full border px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed ${
+                    autoSpeak
+                      ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
+                      : "bg-white/10 text-slate-300 border-white/10"
+                  }`}
                   title={ttsSupported ? "Auto-speak worker replies" : t.tts_unsupported}
                 >
-                  {autoSpeak ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                  Auto-Speak {autoSpeak ? "On" : "Off"}
+                  {autoSpeak ? "🔊 Awaaz ON" : "🔇 Awaaz OFF"}
                 </button>
               </div>
             )}
-            <form onSubmit={handleChatSubmit} className="flex items-center gap-2 max-w-4xl mx-auto">
+            {(listening || voiceHint || !micSupported) && (
+              <p
+                role="status"
+                className={`max-w-4xl mx-auto mb-1 px-3 text-right text-xs ${
+                  voiceHint || !micSupported
+                    ? "text-conflict-fg"
+                    : "text-emerald-300"
+                }`}
+              >
+                {listening ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    Sun raha hoon...
+                  </span>
+                ) : (
+                  voiceHint || "Mic ke liye Chrome use karein"
+                )}
+              </p>
+            )}
+            <form
+              onSubmit={handleChatSubmit}
+              className="mx-auto flex w-full min-w-0 max-w-4xl items-center gap-1.5 rounded-full border border-white/10 bg-slate-900/90 px-2 py-1.5 text-slate-100 shadow-sm"
+            >
+              <input
+                type="text"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder={mode === "worker" ? "Bolein ya yahan likhein..." : t.placeholder}
+                className="min-w-0 flex-1 bg-transparent px-3 py-3 text-sm text-slate-100 placeholder:text-slate-400 focus:outline-none"
+              />
               <button
                 type="button"
                 onClick={listening ? stopMic : startMic}
                 disabled={!micSupported}
-                className={`p-3 rounded-full transition-colors ${
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors ${
                   listening
-                    ? "bg-conflict-fg text-white animate-pulse"
+                    ? "bg-emerald-500/20 text-emerald-300 animate-pulse"
                     : micSupported
-                    ? "bg-wa-surface dark:bg-wa-surface text-wa-ink dark:text-wa-ink hover:bg-wa-accent hover:text-white"
-                    : "bg-wa-surface dark:bg-wa-surface text-wa-muted dark:text-wa-muted cursor-not-allowed"
+                    ? "text-slate-300 hover:bg-white/10 hover:text-white"
+                    : "cursor-not-allowed text-slate-500"
                 }`}
                 title={micSupported ? t.mic_label : "Mic ke liye Chrome use karein"}
                 aria-label={listening ? "Stop voice input" : t.mic_label}
               >
                 <Mic size={20} />
               </button>
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                placeholder={t.placeholder}
-                className="flex-1 px-4 py-3 rounded-full bg-wa-surface dark:bg-wa-surface text-wa-ink dark:text-wa-ink border border-wa-border dark:border-wa-border focus:outline-none focus:ring-2 focus:ring-primary"
-              />
               <button
                 type="submit"
                 disabled={!chatInput.trim() || chatLoading}
-                className="p-3 rounded-full bg-wa-accent text-white hover:bg-wa-accent-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors ${
+                  chatInput.trim() && !chatLoading
+                    ? "bg-emerald-600 text-white hover:bg-emerald-500"
+                    : "cursor-not-allowed bg-white/10 text-slate-500"
+                }`}
+                aria-label={t.send_label}
               >
                 <Send size={20} />
               </button>
             </form>
-            {(listening || voiceHint || !micSupported) && (
-              <p
-                role="status"
-                className={`max-w-4xl mx-auto mt-1 px-2 text-xs ${
-                  voiceHint || !micSupported
-                    ? "text-conflict-fg"
-                    : "text-wa-muted dark:text-wa-muted"
-                }`}
-              >
-                {listening
-                  ? "Sun raha hoon..."
-                  : voiceHint || "Mic ke liye Chrome use karein"}
-              </p>
-            )}
           </div>
         )}
       </main>
