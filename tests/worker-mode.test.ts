@@ -35,7 +35,58 @@ vi.mock("@/lib/observability/trace", () => ({
 
 import { runAgentTurn } from "@/agent";
 import { buildSystemPrompt } from "@/agent/instructions";
+import { LOCALES } from "@/components/chat/locales";
 import { createMemoryRepository } from "@/lib/repo/memory-repo";
+
+describe("Bhojpuri worker-mode locale", () => {
+  it("defines Worker Mode quick actions and voice strings in Bhojpuri", () => {
+    const locale = LOCALES.bho;
+
+    expect({
+      registerLabel: locale.worker_chip_register_label,
+      registerMessage: locale.worker_chip_register_msg,
+      unavailableLabel: locale.worker_chip_unavailable_label,
+      unavailableMessage: locale.worker_chip_unavailable_msg,
+      availableLabel: locale.worker_chip_available_label,
+      availableMessage: locale.worker_chip_available_msg,
+      categoryPrompt: locale.worker_category_prompt("मिस्तरी"),
+      directForm: locale.worker_direct_form,
+      autoSpeakOn: locale.auto_speak_on,
+      autoSpeakOff: locale.auto_speak_off,
+      autoSpeakTitle: locale.auto_speak_title,
+      workerPlaceholder: locale.worker_placeholder,
+      listening: locale.mic_listening,
+      micHint: locale.mic_chrome_hint,
+      micStop: locale.mic_stop_label,
+      permissionNudge: locale.mic_permission_nudge,
+      permissionTitle: locale.mic_denied_title,
+      permissionStep1: locale.mic_denied_step_1,
+      permissionStep2: locale.mic_denied_step_2,
+      permissionRetry: locale.mic_denied_retry,
+    }).toEqual({
+      registerLabel: "रजिस्टर करीं",
+      registerMessage: "हमरा वर्कर रजिस्ट्रेशन करे के बा",
+      unavailableLabel: "आज उपलब्ध नइखी",
+      unavailableMessage: "हम आज उपलब्ध नइखी",
+      availableLabel: "फेर से उपलब्ध",
+      availableMessage: "हम फेर से उपलब्ध बानी",
+      categoryPrompt: "हम मिस्तरी के काम करेनी",
+      directForm: "सीधे फॉर्म भरीं",
+      autoSpeakOn: "🔊 आवाज चालू",
+      autoSpeakOff: "🔇 आवाज बंद",
+      autoSpeakTitle: "जवाब अपने आप बोल के सुनाई",
+      workerPlaceholder: "बोलीं या इहाँ लिखीं...",
+      listening: "सुनत बानी...",
+      micHint: "माइक खातिर Chrome इस्तेमाल करीं",
+      micStop: "आवाज बंद करीं",
+      permissionNudge: '🎤 बोले खातिर ऊपर "Allow" दबाईं',
+      permissionTitle: "माइक के अनुमति बंद बा",
+      permissionStep1: "ऊपर i / 🔒 आइकन पर टैप करीं",
+      permissionStep2: "🎤 माइक के ON / Allow करीं",
+      permissionRetry: "फेर कोशिश करीं",
+    });
+  });
+});
 
 describe("worker-mode system prompt", () => {
   it("includes raw-mobile pass-through, reply-only masking, and optional experience rules", () => {

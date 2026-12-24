@@ -83,7 +83,7 @@ npm test
 npm run build
 ```
 
-Latest test run: **181/181 passing across 17 test files**.
+Latest test run: **190/190 passing across 18 test files**.
 
 ## Project Structure
 
@@ -109,9 +109,9 @@ Latest test run: **181/181 passing across 17 test files**.
 
 | Phase | Live Eval | Unit Tests | Verified Changes |
 | --- | ---: | ---: | --- |
-| Baseline (Before) | 20/20 deterministic | 178/178 unit tests | Raw PII echo (`9000000002`), `get_worker_details` `not_found`, script mixing, 429 burst timeouts |
-| Pass 1 (Pacing + Rules) | 20/20 deterministic | 178/178 unit tests | Added `--delay-ms=2000` pacing, script-mirroring rules, initial reply sanitization |
-| Pass 2 (Root-Cause Fixes) | 20/20 deterministic | 178/178 unit tests | Resolved hub aliases (`kankarbagh`, `bailey_road`) via `resolveHubQuery`, verified `90****0002` masking, enforced literal `/worker` route |
+| Baseline (Before) | 20/20 deterministic | 190/190 unit tests | Raw PII echo (`9000000002`), `get_worker_details` `not_found`, script mixing, 429 burst timeouts |
+| Pass 1 (Pacing + Rules) | 20/20 deterministic | 190/190 unit tests | Added `--delay-ms=2000` pacing, script-mirroring rules, initial reply sanitization |
+| Pass 2 (Root-Cause Fixes) | 20/20 deterministic | 190/190 unit tests | Resolved hub aliases (`kankarbagh`, `bailey_road`) via `resolveHubQuery`, verified `90****0002` masking, enforced literal `/worker` route |
 
 Remaining live variances (Pass 2):
 - One stray Devanagari word (`बजे`) in `discovery_hinglish_labour_danapur`.

@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getSttProvider } from "@/lib/voice";
+import { ApiSttProvider } from "@/lib/voice/api-stt";
 import { BrowserSttProvider } from "@/lib/voice/browser-stt";
 import { buildWorkerSystemPrompt } from "@/agent/instructions";
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe("speech-to-text provider", () => {
@@ -15,6 +17,14 @@ describe("speech-to-text provider", () => {
 
     expect(provider).toBeInstanceOf(BrowserSttProvider);
     expect(provider.isSupported()).toBe(false);
+  });
+
+  it("selects the API provider when NEXT_PUBLIC_STT_PROVIDER=api", () => {
+    vi.stubEnv("NEXT_PUBLIC_STT_PROVIDER", "api");
+
+    const provider = getSttProvider();
+
+    expect(provider).toBeInstanceOf(ApiSttProvider);
   });
 
   it("reports unsupported browsers through the provider callback", () => {
@@ -29,6 +39,54 @@ describe("speech-to-text provider", () => {
     });
 
     expect(onError).toHaveBeenCalledWith("unsupported");
+  });
+
+  it("emits unsupported for the API provider when browser recording APIs are absent", () => {
+    vi.stubEnv("NEXT_PUBLIC_STT_PROVIDER", "api");
+    const onError = vi.fn();
+    const onEnd = vi.fn();
+    const provider = getSttProvider();
+
+    expect(provider.isSupported()).toBe(false);
+    provider.start({
+      lang: "hi-IN",
+      onResult: vi.fn(),
+      onError,
+      onEnd,
+    });
+
+    expect(onError).toHaveBeenCalledWith("unsupported");
+    expect(onEnd).toHaveBeenCalled();
+  });
+
+  it("maps a denied microphone permission to not-allowed", async () => {
+    vi.stubGlobal("window", { isSecureContext: true });
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        getUserMedia: vi.fn().mockRejectedValue(
+          Object.assign(new Error("Permission denied"), {
+            name: "NotAllowedError",
+          }),
+        ),
+      },
+    });
+    vi.stubGlobal("MediaRecorder", class FakeMediaRecorder {});
+    const provider = new ApiSttProvider();
+    const onError = vi.fn();
+    const onEnd = vi.fn();
+
+    expect(provider.isSupported()).toBe(true);
+    provider.start({
+      lang: "hi-IN",
+      onResult: vi.fn(),
+      onError,
+      onEnd,
+    });
+
+    await vi.waitFor(() => {
+      expect(onError).toHaveBeenCalledWith("not-allowed");
+      expect(onEnd).toHaveBeenCalled();
+    });
   });
 });
 

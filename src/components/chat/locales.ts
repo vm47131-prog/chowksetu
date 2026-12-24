@@ -21,6 +21,31 @@ type LocaleStrings = {
   worker_action_1: string;
   worker_action_2: string;
   worker_action_3: string;
+  worker_chip_register_label: string;
+  worker_chip_register_msg: string;
+  worker_chip_unavailable_label: string;
+  worker_chip_unavailable_msg: string;
+  worker_chip_available_label: string;
+  worker_chip_available_msg: string;
+  worker_category_prompt: (category: string) => string;
+  worker_direct_form: string;
+  auto_speak_on: string;
+  auto_speak_off: string;
+  auto_speak_title: string;
+  worker_placeholder: string;
+  mic_listening: string;
+  mic_chrome_hint: string;
+  mic_stop_label: string;
+  mic_permission_hint: string;
+  mic_no_speech_hint: string;
+  mic_no_device_hint: string;
+  mic_network_hint: string;
+  mic_transcription_hint: string;
+  mic_permission_nudge: string;
+  mic_denied_title: string;
+  mic_denied_step_1: string;
+  mic_denied_step_2: string;
+  mic_denied_retry: string;
   demo_slot_label: string;
   admin_link: string;
   status_memory: string;
@@ -112,6 +137,31 @@ export const LOCALES: Record<SupportedLang, LocaleStrings> = {
     worker_action_1: "Mera Kaam Dekho",
     worker_action_2: "Naam Jodo / Update",
     worker_action_3: "Aaj Nahi Aa Sakta",
+    worker_chip_register_label: "Register karo",
+    worker_chip_register_msg: "Mera worker registration karna hai",
+    worker_chip_unavailable_label: "Aaj unavailable",
+    worker_chip_unavailable_msg: "Main aaj available nahi hoon",
+    worker_chip_available_label: "Wapas available",
+    worker_chip_available_msg: "Main wapas available hoon",
+    worker_category_prompt: (category) => `Main ${category} ka kaam karta hoon`,
+    worker_direct_form: "Direct worker form",
+    auto_speak_on: "🔊 Awaaz ON",
+    auto_speak_off: "🔇 Awaaz OFF",
+    auto_speak_title: "Auto-speak worker replies",
+    worker_placeholder: "Bolein ya yahan likhein...",
+    mic_listening: "Sun raha hoon...",
+    mic_chrome_hint: "Mic ke liye Chrome use karein",
+    mic_stop_label: "Stop voice input",
+    mic_permission_hint: "Mic permission chahiye. Browser settings mein mic allow karein.",
+    mic_no_speech_hint: "Awaaz nahi suni. Dobara bolein.",
+    mic_no_device_hint: "Mic nahi mila. Check karein ki mic laga hai.",
+    mic_network_hint: "Network problem. Internet check karke dobara koshish karein.",
+    mic_transcription_hint: "Awaaz samajh nahi aayi. Dobara koshish karein.",
+    mic_permission_nudge: '🎤 Bolne ke liye upar "Allow" dabayein',
+    mic_denied_title: "Mic permission band hai",
+    mic_denied_step_1: "Upar i / 🔒 icon par tap karein",
+    mic_denied_step_2: "🎤 Mic ko ON / Allow karein",
+    mic_denied_retry: "Dobara koshish karein",
     demo_slot_label: "Demo Slot",
     admin_link: "Admin Desk",
     status_memory: "Memory Demo",
@@ -201,6 +251,31 @@ freshness_confirmed: "Verified today",
     worker_action_1: "मेरा काम देखें",
     worker_action_2: "नाम जोड़ें / अपडेट",
     worker_action_3: "आज नहीं आ सकता",
+    worker_chip_register_label: "रजिस्टर करें",
+    worker_chip_register_msg: "मेरा वर्कर रजिस्ट्रेशन करना है",
+    worker_chip_unavailable_label: "आज उपलब्ध नहीं",
+    worker_chip_unavailable_msg: "मैं आज उपलब्ध नहीं हूँ",
+    worker_chip_available_label: "वापस उपलब्ध",
+    worker_chip_available_msg: "मैं वापस उपलब्ध हूँ",
+    worker_category_prompt: (category) => `मैं ${category} का काम करता हूँ`,
+    worker_direct_form: "सीधे फॉर्म भरें",
+    auto_speak_on: "🔊 आवाज़ चालू",
+    auto_speak_off: "🔇 आवाज़ बंद",
+    auto_speak_title: "जवाब अपने आप बोलकर सुनाएँ",
+    worker_placeholder: "बोलें या यहाँ लिखें...",
+    mic_listening: "सुन रहा हूँ...",
+    mic_chrome_hint: "माइक के लिए Chrome इस्तेमाल करें",
+    mic_stop_label: "वॉइस इनपुट रोकें",
+    mic_permission_hint: "माइक की अनुमति चाहिए। ब्राउज़र सेटिंग्स में माइक की अनुमति दें।",
+    mic_no_speech_hint: "आवाज़ नहीं सुनाई दी। दोबारा बोलें।",
+    mic_no_device_hint: "माइक नहीं मिला। जांचें कि माइक लगा है।",
+    mic_network_hint: "नेटवर्क समस्या है। इंटरनेट जांचकर दोबारा कोशिश करें।",
+    mic_transcription_hint: "आवाज़ समझ नहीं आई। दोबारा कोशिश करें।",
+    mic_permission_nudge: '🎤 बोलने के लिए ऊपर "Allow" दबाएं',
+    mic_denied_title: "माइक की अनुमति बंद है",
+    mic_denied_step_1: "ऊपर i / 🔒 आइकन पर टैप करें",
+    mic_denied_step_2: "🎤 माइक को ON / Allow करें",
+    mic_denied_retry: "दोबारा कोशिश करें",
     demo_slot_label: "Demo Slot",
     admin_link: "Admin Desk",
     status_memory: "Memory Demo",
@@ -290,6 +365,31 @@ freshness_confirmed: "Verified today",
     worker_action_1: "हमार काम देखीं",
     worker_action_2: "नाँव जोड़ीं / Update",
     worker_action_3: "आज ना आ सकत बानी",
+    worker_chip_register_label: "रजिस्टर करीं",
+    worker_chip_register_msg: "हमरा वर्कर रजिस्ट्रेशन करे के बा",
+    worker_chip_unavailable_label: "आज उपलब्ध नइखी",
+    worker_chip_unavailable_msg: "हम आज उपलब्ध नइखी",
+    worker_chip_available_label: "फेर से उपलब्ध",
+    worker_chip_available_msg: "हम फेर से उपलब्ध बानी",
+    worker_category_prompt: (category) => `हम ${category} के काम करेनी`,
+    worker_direct_form: "सीधे फॉर्म भरीं",
+    auto_speak_on: "🔊 आवाज चालू",
+    auto_speak_off: "🔇 आवाज बंद",
+    auto_speak_title: "जवाब अपने आप बोल के सुनाई",
+    worker_placeholder: "बोलीं या इहाँ लिखीं...",
+    mic_listening: "सुनत बानी...",
+    mic_chrome_hint: "माइक खातिर Chrome इस्तेमाल करीं",
+    mic_stop_label: "आवाज बंद करीं",
+    mic_permission_hint: "माइक के अनुमति चाहीं। ब्राउज़र सेटिंग में माइक के इजाजत दीं।",
+    mic_no_speech_hint: "आवाज सुनाई ना दिहल। फेर से बोलीं।",
+    mic_no_device_hint: "माइक ना मिलल। देखीं कि माइक लागल बा।",
+    mic_network_hint: "नेटवर्क के दिक्कत बा। इंटरनेट देख के फेर कोशिश करीं।",
+    mic_transcription_hint: "आवाज समझ ना आइल। फेर कोशिश करीं।",
+    mic_permission_nudge: '🎤 बोले खातिर ऊपर "Allow" दबाईं',
+    mic_denied_title: "माइक के अनुमति बंद बा",
+    mic_denied_step_1: "ऊपर i / 🔒 आइकन पर टैप करीं",
+    mic_denied_step_2: "🎤 माइक के ON / Allow करीं",
+    mic_denied_retry: "फेर कोशिश करीं",
     demo_slot_label: "Demo Slot",
     admin_link: "Admin Desk",
     status_memory: "Memory Demo",
@@ -379,6 +479,31 @@ freshness_confirmed: "Verified today",
     worker_action_1: "View My Work",
     worker_action_2: "Add / Update Profile",
     worker_action_3: "Mark Unavailable Today",
+    worker_chip_register_label: "Register",
+    worker_chip_register_msg: "I want to register as a worker",
+    worker_chip_unavailable_label: "Unavailable today",
+    worker_chip_unavailable_msg: "I am unavailable today",
+    worker_chip_available_label: "Available again",
+    worker_chip_available_msg: "I am available again",
+    worker_category_prompt: (category) => `I work as a ${category}`,
+    worker_direct_form: "Direct worker form",
+    auto_speak_on: "🔊 Voice ON",
+    auto_speak_off: "🔇 Voice OFF",
+    auto_speak_title: "Auto-speak worker replies",
+    worker_placeholder: "Speak or type here...",
+    mic_listening: "Listening...",
+    mic_chrome_hint: "Use Chrome for mic input",
+    mic_stop_label: "Stop voice input",
+    mic_permission_hint: "Microphone permission needed. Allow mic access in browser settings.",
+    mic_no_speech_hint: "No voice detected. Please try speaking again.",
+    mic_no_device_hint: "No microphone found. Check that your mic is connected.",
+    mic_network_hint: "Network error. Check your internet and try again.",
+    mic_transcription_hint: "Could not transcribe audio. Please try again.",
+    mic_permission_nudge: '🎤 To speak, tap "Allow" above',
+    mic_denied_title: "Microphone permission is blocked",
+    mic_denied_step_1: "Tap the i / 🔒 icon above",
+    mic_denied_step_2: "🎤 Turn ON / Allow the mic",
+    mic_denied_retry: "Try again",
     demo_slot_label: "Demo Slot",
     admin_link: "Admin Desk",
     status_memory: "Memory Demo",
