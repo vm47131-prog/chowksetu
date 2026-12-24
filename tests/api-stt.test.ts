@@ -15,6 +15,7 @@ import { POST as postStt } from "@/app/api/stt/route";
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function makeAudioRequest(lang = "hi-IN"): Request {
@@ -87,14 +88,40 @@ describe("POST /api/stt", () => {
     expect(init.method).toBe("POST");
     expect(init.headers.Authorization).toBe("Bearer groq-test-key");
     const upstreamForm = init.body as FormData;
-    expect(upstreamForm.get("model")).toBe("whisper-large-v3-turbo");
+    expect(upstreamForm.get("model")).toBe("whisper-large-v3");
+    expect(upstreamForm.get("temperature")).toBe("0");
+    expect(upstreamForm.get("prompt")).toBe(
+      "carpenter milega kya, plumber chahiye, electrician, painter, helper, bijli, paani, badhai, mazdoor, aaj, kal, registration, available",
+    );
     expect(upstreamForm.get("language")).toBe("hi");
     expect(upstreamForm.get("file")).toBeTruthy();
   });
 
-  it("maps Bhojpuri and English language tags correctly", async () => {
+  it("logs a compact transcription summary on success", async () => {
     vi.stubEnv("GROQ_API_KEY", "groq-test-key");
-    vi.stubEnv("GROQ_STT_MODEL", "whisper-large-v3");
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ text: "mera naam ramesh hai" }),
+      }),
+    );
+
+    await postStt(makeAudioRequest("hi-IN"));
+
+    expect(infoSpy).toHaveBeenCalledWith("[api/stt] transcription", {
+      size: 4,
+      baseMimeType: "audio/webm",
+      lang: "hi",
+      text: "mera naam ramesh hai",
+    });
+  });
+
+  it("maps Hindi, Hinglish, Bhojpuri, and English language tags", async () => {
+    vi.stubEnv("GROQ_API_KEY", "groq-test-key");
+    vi.stubEnv("GROQ_STT_MODEL", "whisper-large-v3-custom");
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
@@ -105,11 +132,60 @@ describe("POST /api/stt", () => {
     await postStt(makeAudioRequest("bho"));
     expect((mockFetch.mock.calls[0][1].body as FormData).get("language")).toBe("hi");
     expect((mockFetch.mock.calls[0][1].body as FormData).get("model")).toBe(
-      "whisper-large-v3",
+      "whisper-large-v3-custom",
     );
 
     await postStt(makeAudioRequest("en-IN"));
     expect((mockFetch.mock.calls[1][1].body as FormData).get("language")).toBe("en");
+
+    await postStt(makeAudioRequest("hinglish"));
+    expect((mockFetch.mock.calls[2][1].body as FormData).get("language")).toBe("hi");
+
+    await postStt(makeAudioRequest("hi"));
+    expect((mockFetch.mock.calls[3][1].body as FormData).get("language")).toBe("hi");
+
+    await postStt(makeAudioRequest("en"));
+    expect((mockFetch.mock.calls[4][1].body as FormData).get("language")).toBe("en");
+
+    await postStt(makeAudioRequest("hi-IN"));
+    expect((mockFetch.mock.calls[5][1].body as FormData).get("language")).toBe("hi");
+  });
+
+  it.each(["thank you", "thank you.", "thanks for watching.", "you", "."])(
+    "returns empty text for Whisper silence hallucination %j",
+    async (transcript) => {
+      vi.stubEnv("GROQ_API_KEY", "groq-test-key");
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue({
+          ok: true,
+          status: 200,
+          json: async () => ({ text: `  ${transcript.toUpperCase()}  ` }),
+        }),
+      );
+
+      const res = await postStt(makeAudioRequest());
+
+      expect(res.status).toBe(422);
+      expect(await res.json()).toEqual({ text: "" });
+    },
+  );
+
+  it("keeps a normal transcript after trimming and case normalization", async () => {
+    vi.stubEnv("GROQ_API_KEY", "groq-test-key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ text: "  Namaste, plumber chahiye.  " }),
+      }),
+    );
+
+    const res = await postStt(makeAudioRequest());
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ text: "Namaste, plumber chahiye." });
   });
 
   it("maps upstream failures to clean JSON errors", async () => {

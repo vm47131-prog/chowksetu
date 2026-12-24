@@ -3,33 +3,59 @@ import { NextResponse } from "next/server";
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const GROQ_TRANSCRIPTION_URL =
   "https://api.groq.com/openai/v1/audio/transcriptions";
-const DEFAULT_STT_MODEL = "whisper-large-v3-turbo";
+const DEFAULT_STT_MODEL = "whisper-large-v3";
+const STT_PROMPT =
+  "carpenter milega kya, plumber chahiye, electrician, painter, helper, bijli, paani, badhai, mazdoor, aaj, kal, registration, available";
+const SILENCE_HALLUCINATIONS = new Set([
+  "thank you",
+  "thank you.",
+  "thanks for watching.",
+  "you",
+  ".",
+]);
 
-function mapLanguage(lang: unknown): "hi" | "en" | undefined {
-  if (typeof lang !== "string") return undefined;
+function mapLanguage(lang: unknown): "hi" | "en" {
+  if (typeof lang !== "string") return "hi";
   const normalized = lang.trim().toLowerCase();
-  if (
-    normalized === "hi" ||
-    normalized === "hi-in" ||
-    normalized === "bho" ||
-    normalized.startsWith("hi-")
-  ) {
-    return "hi";
-  }
-  if (
-    normalized === "en" ||
-    normalized === "en-in" ||
-    normalized.startsWith("en-")
-  ) {
-    return "en";
-  }
-  return undefined;
+  return normalized === "en" || normalized === "en-in" ? "en" : "hi";
 }
 
 function mapUpstreamStatus(status: number): number {
   if (status === 429) return 429;
   if (status >= 400 && status < 500) return 400;
   return 502;
+}
+
+function extensionForMimeType(mimeType: string): string {
+  const normalized = mimeType.toLowerCase();
+  if (normalized.includes("ogg")) return "ogg";
+  if (normalized.includes("mp4") || normalized.includes("m4a")) return "mp4";
+  if (normalized.includes("mpeg") || normalized.includes("mp3")) return "mp3";
+  if (normalized.includes("wav")) return "wav";
+  return "webm";
+}
+
+function conciseGroqError(errorText: string): string {
+  try {
+    const parsed = JSON.parse(errorText) as {
+      error?: { message?: unknown } | string;
+      message?: unknown;
+    };
+    const nested =
+      typeof parsed.error === "object" && parsed.error !== null
+        ? parsed.error.message
+        : parsed.error;
+    const message =
+      typeof nested === "string"
+        ? nested
+        : typeof parsed.message === "string"
+          ? parsed.message
+          : "";
+    if (message.trim()) return message.trim().slice(0, 300);
+  } catch {
+    // Fall back to raw text below.
+  }
+  return errorText.trim().slice(0, 300) || "Transcription failed.";
 }
 
 export async function POST(req: Request) {
@@ -73,21 +99,22 @@ export async function POST(req: Request) {
   }
 
   const upstreamForm = new FormData();
-  const filename =
-    typeof File !== "undefined" &&
-    audio instanceof File &&
-    audio.name
-      ? audio.name
-      : "audio.webm";
-  upstreamForm.append("file", audioBlob, filename);
+  const baseMimeType =
+    (audioBlob.type || "audio/webm").split(";")[0].trim().toLowerCase() ||
+    "audio/webm";
+  const filename = `audio.${extensionForMimeType(baseMimeType)}`;
+  const cleanBlob = new Blob([await audioBlob.arrayBuffer()], {
+    type: baseMimeType,
+  });
+  upstreamForm.append("file", cleanBlob, filename);
   upstreamForm.append(
     "model",
     process.env.GROQ_STT_MODEL?.trim() || DEFAULT_STT_MODEL,
   );
-  const mappedLanguage = mapLanguage(form.get("lang"));
-  if (mappedLanguage) {
-    upstreamForm.append("language", mappedLanguage);
-  }
+  upstreamForm.append("temperature", "0");
+  upstreamForm.append("prompt", STT_PROMPT);
+  const lang = mapLanguage(form.get("lang"));
+  upstreamForm.append("language", lang);
 
   let upstream: Response;
   try {
@@ -106,16 +133,25 @@ export async function POST(req: Request) {
   }
 
   if (!upstream.ok) {
+    let errorText = "";
+    try {
+      errorText = await upstream.text();
+    } catch {
+      // Ignore unreadable upstream body.
+    }
+    console.error("[api/stt] groq error", upstream.status, errorText, {
+      size: audioBlob.size,
+      rawType: audioBlob.type,
+      baseMimeType,
+      filename,
+    });
     const status = mapUpstreamStatus(upstream.status);
-    return NextResponse.json(
-      {
-        error:
-          status === 429
-            ? "Too many transcription requests. Please retry shortly."
-            : "Transcription failed.",
-      },
-      { status },
-    );
+    const concise = conciseGroqError(errorText);
+    const message =
+      concise === "Transcription failed." && status === 429
+        ? "Too many transcription requests. Please retry shortly."
+        : concise;
+    return NextResponse.json({ error: message }, { status });
   }
 
   let data: unknown;
@@ -132,12 +168,19 @@ export async function POST(req: Request) {
     typeof (data as { text?: unknown })?.text === "string"
       ? (data as { text: string }).text.trim()
       : "";
-  if (!text) {
+  if (!text || SILENCE_HALLUCINATIONS.has(text.toLowerCase())) {
     return NextResponse.json(
-      { error: "No speech detected in audio." },
+      { text: "" },
       { status: 422 },
     );
   }
+
+  console.info("[api/stt] transcription", {
+    size: audioBlob.size,
+    baseMimeType,
+    lang,
+    text,
+  });
 
   return NextResponse.json({ text });
 }

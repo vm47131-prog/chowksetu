@@ -15,7 +15,7 @@ export function buildSystemPrompt(
   const tomorrow = addDaysIST(today, 1);
 
   const uiHint = uiLanguage
-    ? `UI LANGUAGE HINT: The customer's selected UI language is "${uiLanguage}". If the user's message is ambiguous or very short (like "ok", "hi", "yes", "no"), reply in "${uiLanguage}". Otherwise, detect the language from the message itself.`
+    ? `UI LANGUAGE HINT: The detected reply language for this turn is "${uiLanguage}". Reply in "${uiLanguage}" for this turn, using the latest message's script; the user's language takes priority over an earlier turn.`
     : "";
   const sessionContext = sessionMobile
     ? `AUTHENTICATED SESSION: The user is logged in with mobile ${maskMobile(sessionMobile)}.`
@@ -87,7 +87,7 @@ export function buildWorkerSystemPrompt(
   const today = currentIST.date;
   const tomorrow = addDaysIST(today, 1);
   const uiHint = uiLanguage
-    ? `UI LANGUAGE HINT: The worker selected UI language "${uiLanguage}". If the message is ambiguous or brief (like "haan", "yes", "ok"), reply in "${uiLanguage}".`
+    ? `UI LANGUAGE HINT: The detected reply language for this turn is "${uiLanguage}". Reply in "${uiLanguage}" for this turn, using the latest message's script; the user's language takes priority over an earlier turn.`
     : "";
   const sessionContext = sessionMobile
     ? `AUTHENTICATED WORKER SESSION: Logged in with mobile ${maskMobile(sessionMobile)}.`

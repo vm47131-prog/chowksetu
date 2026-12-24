@@ -126,6 +126,9 @@ export function MessageCards({
     Record<string, { name: string; mobile: string; showAdvanced: boolean }>
   >({});
   const [previewKeys, setPreviewKeys] = useState<Record<string, string>>({});
+  const [expandedHubChoices, setExpandedHubChoices] = useState<
+    Record<string, boolean>
+  >({});
 
   const updatePreviewForm = (
     key: string,
@@ -253,6 +256,9 @@ export function MessageCards({
           }
 
           case "hub_choices": {
+            const candidates = expandedHubChoices[cardId]
+              ? card.candidates
+              : card.candidates.slice(0, 8);
             return (
               <div
                 key={cardId}
@@ -262,16 +268,19 @@ export function MessageCards({
                   {card.query}
                 </h4>
                 <div className="flex flex-wrap gap-2">
-                  {card.candidates.map((h: MarketHub) => (
+                  {candidates.map((h: MarketHub) => (
                     <button
                       key={h.hub_id}
                       type="button"
                       onClick={() => {
-                        // Trigger chat input prefill or callback
-                        const event = new CustomEvent("chowksetu:hub-selected", {
-                          detail: { hub_name: h.display_name },
-                        });
-                        window.dispatchEvent(event);
+                        if (onQuickReply) {
+                          onQuickReply(h.display_name);
+                        } else {
+                          const event = new CustomEvent("chowksetu:hub-selected", {
+                            detail: { hub_name: h.display_name },
+                          });
+                          window.dispatchEvent(event);
+                        }
                       }}
                       className="flex items-center gap-2 px-4 py-2 rounded-full bg-wa-surface dark:bg-wa-panel border border-wa-border dark:border-wa-border text-sm font-semibold text-wa-ink dark:text-wa-ink hover:bg-accent hover:text-white hover:border-accent transition-all"
                     >
@@ -279,6 +288,26 @@ export function MessageCards({
                       {h.display_name}
                     </button>
                   ))}
+                  {card.candidates.length > 8 && !expandedHubChoices[cardId] && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedHubChoices((previous) => ({
+                          ...previous,
+                          [cardId]: true,
+                        }))
+                      }
+                      className="rounded-full border border-wa-border px-4 py-2 text-sm font-semibold text-wa-ink hover:bg-wa-surface dark:text-wa-ink"
+                    >
+                      {lang === "en"
+                        ? "Show more"
+                        : lang === "hi"
+                          ? "और देखें"
+                          : lang === "bho"
+                            ? "आउर देखीं"
+                            : "Aur dekhein"}
+                    </button>
+                  )}
                 </div>
               </div>
             );

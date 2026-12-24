@@ -24,11 +24,26 @@ function extensionForMimeType(mimeType: string): string {
 }
 
 function mapGetUserMediaError(error: unknown): string {
-  const name = error instanceof Error ? error.name : "";
-  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+  const name =
+    typeof error === "object" && error !== null && "name" in error
+      ? String((error as { name?: unknown }).name ?? "")
+      : "";
+  const message =
+    typeof error === "object" && error !== null && "message" in error
+      ? String((error as { message?: unknown }).message ?? "")
+      : String(error);
+  console.error("[stt] getUserMedia failed", { name, message });
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+    return "not-allowed";
+  }
+  if (
+    name === "NotFoundError" ||
+    name === "DevicesNotFoundError" ||
+    name === "NotReadableError"
+  ) {
     return "audio-capture";
   }
-  return "not-allowed";
+  return "start-failed";
 }
 
 export class ApiSttProvider implements SttProvider {
@@ -37,6 +52,7 @@ export class ApiSttProvider implements SttProvider {
   private chunks: Blob[] = [];
   private active = false;
   private stopRequested = false;
+  private stopTimer: ReturnType<typeof setTimeout> | null = null;
   private mimeType = "";
   private onResult: ((transcript: string, isFinal?: boolean) => void) | null = null;
   private onError: ((error: string) => void) | null = null;
@@ -76,7 +92,13 @@ export class ApiSttProvider implements SttProvider {
     this.onEnd = onEnd;
 
     navigator.mediaDevices
-      .getUserMedia({ audio: true })
+      .getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      })
       .then((stream) => {
         this.stream = stream;
         if (this.stopRequested) {
@@ -99,7 +121,9 @@ export class ApiSttProvider implements SttProvider {
         }
 
         this.recorder = recorder;
-        this.mimeType = recorder.mimeType || selectedMimeType || "audio/webm";
+        const rawMime = recorder.mimeType || selectedMimeType || "audio/webm";
+        this.mimeType =
+          rawMime.split(";")[0].trim().toLowerCase() || "audio/webm";
         recorder.ondataavailable = (event) => {
           if (event.data && event.data.size > 0) {
             this.chunks.push(event.data);
@@ -115,7 +139,7 @@ export class ApiSttProvider implements SttProvider {
         };
 
         try {
-          recorder.start();
+          recorder.start(250);
         } catch {
           this.releaseStream();
           this.onError?.("transcription-failed");
@@ -132,15 +156,25 @@ export class ApiSttProvider implements SttProvider {
     if (!this.active) return;
     this.stopRequested = true;
     const recorder = this.recorder;
-    if (recorder && recorder.state !== "inactive") {
+    if (!recorder) return;
+    if (recorder.state === "inactive") {
+      this.releaseStream();
+      this.finish();
+      return;
+    }
+    if (this.stopTimer) return;
+    this.stopTimer = setTimeout(() => {
+      this.stopTimer = null;
+      const current = this.recorder;
+      if (!current || current.state === "inactive") return;
       try {
-        recorder.stop();
+        current.stop();
       } catch {
         this.releaseStream();
         this.onError?.("transcription-failed");
         this.finish();
       }
-    }
+    }, 200);
   }
 
   private releaseStream(): void {
@@ -155,7 +189,12 @@ export class ApiSttProvider implements SttProvider {
     if (this.finalized) return;
     this.finalized = true;
     this.active = false;
+    if (this.stopTimer) {
+      clearTimeout(this.stopTimer);
+      this.stopTimer = null;
+    }
     this.recorder = null;
+    this.chunks = [];
     this.releaseStream();
     this.onEnd?.();
   }
@@ -164,9 +203,8 @@ export class ApiSttProvider implements SttProvider {
     this.releaseStream();
     const mimeType = this.mimeType || "audio/webm";
     const blob = new Blob(this.chunks, { type: mimeType });
-    this.chunks = [];
 
-    if (blob.size === 0) {
+    if (blob.size < 64) {
       this.onError?.("no-speech");
       this.finish();
       return;
@@ -190,6 +228,23 @@ export class ApiSttProvider implements SttProvider {
     }
 
     if (!response.ok) {
+      if (response.status === 422) {
+        this.onError?.("no-speech");
+        this.finish();
+        return;
+      }
+      let errorText = "";
+      try {
+        errorText = await response.text();
+      } catch {
+        // Ignore unreadable error body.
+      }
+      console.error(
+        "[stt] /api/stt failed",
+        response.status,
+        { size: blob.size, type: blob.type, chunks: this.chunks.length },
+        errorText,
+      );
       this.onError?.("transcription-failed");
       this.finish();
       return;

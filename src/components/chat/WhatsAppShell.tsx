@@ -174,6 +174,7 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
   const [micSupported, setMicSupported] = useState<boolean | null>(null);
   const [listening, setListening] = useState(false);
   const [voiceHint, setVoiceHint] = useState<string | null>(null);
+  const [micErrorCode, setMicErrorCode] = useState<string | null>(null);
   const [micPermissionDenied, setMicPermissionDenied] = useState(false);
   const [showMicNudge, setShowMicNudge] = useState(false);
   const nudgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -205,6 +206,51 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!micPermissionDenied) return;
+    let active = true;
+    let permissionStatus: PermissionStatus | null = null;
+    const syncFromState = (state: PermissionState | null) => {
+      if (active && state !== null && state !== "denied") {
+        setMicPermissionDenied(false);
+      }
+    };
+    const attach = async () => {
+      try {
+        if (
+          typeof navigator === "undefined" ||
+          !navigator.permissions ||
+          typeof navigator.permissions.query !== "function"
+        ) {
+          return;
+        }
+        const status = await navigator.permissions.query({
+          name: "microphone" as PermissionName,
+        });
+        if (!active) return;
+        permissionStatus = status;
+        syncFromState(status.state);
+        status.onchange = () => syncFromState(status.state);
+      } catch {
+        // Permission API unavailable; keep the card until retry.
+      }
+    };
+    const onFocus = () => {
+      void queryMicrophonePermission().then(syncFromState);
+    };
+    void attach();
+    if (typeof window !== "undefined") {
+      window.addEventListener("focus", onFocus);
+    }
+    return () => {
+      active = false;
+      if (permissionStatus) permissionStatus.onchange = null;
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", onFocus);
+      }
+    };
+  }, [micPermissionDenied]);
+
   const clearMicNudge = () => {
     if (nudgeTimerRef.current) {
       clearTimeout(nudgeTimerRef.current);
@@ -227,6 +273,7 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
   const showMicPermissionCard = () => {
     clearMicNudge();
     setVoiceHint(null);
+    setMicErrorCode(null);
     setMicPermissionDenied(true);
     if (mode === "worker" && autoSpeak && ttsSupported) {
       speak("mic_permission_help", micPermissionHelpText);
@@ -243,6 +290,7 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
 
     voiceInputBaseRef.current = chatInput.trim();
     setVoiceHint(null);
+    setMicErrorCode(null);
     setListening(true);
     let hadError = false;
     provider.start({
@@ -251,6 +299,7 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
         hadError = false;
         clearMicNudge();
         setVoiceHint(null);
+        setMicErrorCode(null);
         setChatInput(
           [voiceInputBaseRef.current, transcript].filter(Boolean).join(" "),
         );
@@ -271,11 +320,15 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
         } else if (error === "network") {
           hint = t.mic_network_hint;
         }
+        setMicErrorCode(error);
         setVoiceHint(hint);
       },
       onEnd: () => {
         setListening(false);
-        if (!hadError) setVoiceHint(null);
+        if (!hadError) {
+          setVoiceHint(null);
+          setMicErrorCode(null);
+        }
       },
     });
   };
@@ -298,6 +351,7 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
       return;
     }
     setMicPermissionDenied(false);
+    setMicErrorCode(null);
     if (permission === "prompt") {
       showMicNudgeHint();
     } else {
@@ -310,8 +364,9 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
     setMicPermissionDenied(false);
     clearMicNudge();
     setVoiceHint(null);
+    setMicErrorCode(null);
     if (speakingId === "mic_permission_help") stopSpeaking();
-    startMic();
+    void handleMicTap();
   };
 
   const speakMicPermissionHelp = () => {
@@ -326,6 +381,7 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
   const stopMic = () => {
     clearMicNudge();
     setVoiceHint(null);
+    setMicErrorCode(null);
     sttProviderRef.current?.stop();
     setListening(false);
   };
@@ -1092,6 +1148,22 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
             <ChevronLeft size={18} className="text-wa-ink dark:text-wa-ink" />
           </button>
           <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
+            {mode === "worker" && (
+              <button
+                type="button"
+                aria-pressed={autoSpeak}
+                disabled={!ttsSupported}
+                onClick={() => setAutoSpeak((enabled) => !enabled)}
+                className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-2 py-1 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                  autoSpeak
+                    ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-300"
+                    : "border-wa-border bg-wa-surface text-wa-muted hover:text-wa-ink dark:border-wa-border"
+                }`}
+                title={ttsSupported ? t.auto_speak_title : t.tts_unsupported}
+              >
+                {autoSpeak ? t.auto_speak_on : t.auto_speak_off}
+              </button>
+            )}
             {hasRaceDemo && (
               <button
                 type="button"
@@ -1491,24 +1563,6 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
         {((mode === "customer" && customerThread === "ai") ||
           (mode === "worker" && workerView === "ai")) && (
           <div className="min-w-0 border-t border-white/10 bg-slate-950/95 p-3 pl-[6rem] lg:pl-3">
-            {mode === "worker" && (
-              <div className="max-w-4xl mx-auto mb-2 flex justify-end">
-                <button
-                  type="button"
-                  aria-pressed={autoSpeak}
-                  disabled={!ttsSupported}
-                  onClick={() => setAutoSpeak((enabled) => !enabled)}
-                  className={`inline-flex items-center rounded-full border px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed ${
-                    autoSpeak
-                      ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
-                      : "bg-white/10 text-slate-300 border-white/10"
-                  }`}
-                  title={ttsSupported ? t.auto_speak_title : t.tts_unsupported}
-                >
-                  {autoSpeak ? t.auto_speak_on : t.auto_speak_off}
-                </button>
-              </div>
-            )}
             {showMicNudge && !micPermissionDenied && (
               <p
                 role="status"
@@ -1556,11 +1610,11 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
                 </div>
               </div>
             )}
-            {(listening || voiceHint || micSupported === false) && (
+            {(listening || voiceHint || micErrorCode || micSupported === false) && (
               <p
                 role="status"
                 className={`max-w-4xl mx-auto mb-1 px-3 text-right text-xs ${
-                  voiceHint || micSupported === false
+                  voiceHint || micErrorCode || micSupported === false
                     ? "text-conflict-fg"
                     : "text-emerald-300"
                 }`}
@@ -1571,8 +1625,15 @@ export default function WhatsAppShell({ initialMode }: WhatsAppShellProps) {
                     {t.mic_listening}
                   </span>
                 ) : (
-                  voiceHint ||
-                  (micSupported === false ? t.mic_chrome_hint : null)
+                  <>
+                    {voiceHint ||
+                      (micSupported === false ? t.mic_chrome_hint : null)}
+                    {micErrorCode && (
+                      <span className="mt-0.5 block text-[10px] font-medium opacity-70">
+                        {micErrorCode}
+                      </span>
+                    )}
+                  </>
                 )}
               </p>
             )}

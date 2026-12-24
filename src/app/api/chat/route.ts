@@ -16,6 +16,9 @@ import {
   startSpan,
 } from "@/lib/observability/trace";
 import { sanitizeError } from "@/lib/observability/sanitize";
+import { detectReplyLang } from "@/lib/lang/detect-reply-lang";
+import { resolveHubLocation } from "@/lib/hub-normalizer";
+import { resolveHubGeo } from "@/lib/schemas";
 
 const ChatBodySchema = z.object({
   message: z.string().min(1).max(2000),
@@ -64,6 +67,12 @@ export async function POST(req: Request) {
     const { repo, backend_mode } = await getServerRepo();
     const body = await req.json();
     const parsed = ChatBodySchema.parse(body);
+    const hubs = await repo.listHubs();
+    const replyLang = detectReplyLang(
+      parsed.message,
+      parsed.ui_language,
+      hubs,
+    );
 
     if (parsed.mode === "customer" && isWorkerRegistrationIntent(parsed.message)) {
       const durationMs = Date.now() - startMs;
@@ -72,12 +81,76 @@ export async function POST(req: Request) {
         "chat.fast_path": "worker_registration_route",
         "chat.outcome": "fast_path",
       });
+      const reply =
+        replyLang === "hi"
+          ? "वर्कर के रूप में जुड़ने के लिए /worker पेज (Worker Registration टैब) पर जाएँ।"
+          : replyLang === "bho"
+            ? "वर्कर बने खातिर /worker पेज (Worker Registration टैब) पर जाईं।"
+            : replyLang === "en"
+              ? "To register as a worker, go to the /worker page (Worker Registration tab)."
+              : "Worker ke roop mein judne ke liye /worker page (Worker Registration tab) par jaayein.";
       return NextResponse.json({
         backend_mode,
-        reply: "Worker registration: please go to the /worker page (Worker Registration tab) to sign up as a carpenter, plumber, electrician, painter, or labour helper.",
+        reply,
         tool_trace: [],
         ui_cards: [],
         fast_path: "worker_registration_route",
+      });
+    }
+
+    const location = resolveHubLocation(parsed.message, hubs);
+    if (location.kind === "district") {
+      const activeHubIds = new Set(
+        (await repo.listAllWorkers())
+          .filter((worker) => worker.status === "active")
+          .map((worker) => worker.hub_id),
+      );
+      const activeHubs = location.hubs.filter((hub) =>
+        activeHubIds.has(hub.hub_id),
+      );
+      const reply =
+        replyLang === "hi"
+          ? `${location.districtName} के सक्रिय चौक चुनें।`
+          : replyLang === "bho"
+            ? `${location.districtName} के सक्रिय चौक चुनीं।`
+            : replyLang === "en"
+              ? `Choose an active hub in ${location.districtName}.`
+              : `${location.districtName} ke active chowk chunein.`;
+      return NextResponse.json({
+        backend_mode,
+        reply,
+        tool_trace: [],
+        ui_cards: activeHubs.length
+          ? [
+              {
+                type: "hub_choices",
+                query: location.districtName,
+                candidates: activeHubs,
+              },
+            ]
+          : [],
+      });
+    }
+    if (location.kind === "fuzzy") {
+      const prompt =
+        replyLang === "hi"
+          ? "क्या आपका मतलब इनमें से किसी चौक से है?"
+          : replyLang === "bho"
+            ? "का राउर मतलब एह में से कवनो चौक बा?"
+            : replyLang === "en"
+              ? "Did you mean one of these hubs?"
+              : "Kya aapka matlab inmein se kisi chowk se hai?";
+      return NextResponse.json({
+        backend_mode,
+        reply: prompt,
+        tool_trace: [],
+        ui_cards: [
+          {
+            type: "hub_choices",
+            query: prompt,
+            candidates: location.candidates,
+          },
+        ],
       });
     }
 
@@ -96,7 +169,7 @@ export async function POST(req: Request) {
       repo,
       message: parsed.message,
       history: parsed.history?.slice(-16),
-      uiLanguage: parsed.ui_language,
+      uiLanguage: replyLang,
       sessionMobile,
       mode: parsed.mode,
       traceParent: requestSpan,
